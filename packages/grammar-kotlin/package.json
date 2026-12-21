@@ -2,6 +2,14 @@
   "name": "@lscall/grammar-kotlin",
   "version": "0.1.0",
   "description": "Kotlin tree-sitter grammar (WebAssembly) for lscall",
+  "keywords": [
+    "lscall",
+    "tree-sitter",
+    "grammar",
+    "wasm",
+    "webassembly",
+    "kotlin"
+  ],
   "homepage": "https://github.com/ahamza1/lscall#readme",
   "bugs": {
     "url": "https://github.com/ahamza1/lscall/issues"

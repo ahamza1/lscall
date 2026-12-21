@@ -2,6 +2,14 @@
   "name": "@lscall/grammar-ruby",
   "version": "0.1.0",
   "description": "Ruby tree-sitter grammar (WebAssembly) for lscall",
+  "keywords": [
+    "lscall",
+    "tree-sitter",
+    "grammar",
+    "wasm",
+    "webassembly",
+    "ruby"
+  ],
   "homepage": "https://github.com/ahamza1/lscall#readme",
   "bugs": {
     "url": "https://github.com/ahamza1/lscall/issues"
