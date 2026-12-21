@@ -1,0 +1,423 @@
+# Built-in rule pack: Ruby SDKs + ActiveRecord. Facts come from src/extractors/languages/ruby.ts.
+#
+# Canonical ids (same as the TS / Python packs, src/core/canonical.ts):
+#   cloud:s3:<bucket>              layer cloud      aws-sdk-s3 Aws::S3::Client (bucket: kwarg)
+#   queue:sqs:<name>               layer messaging  Aws::SQS::Client (queue_url: -> lastSegment)
+#   queue:sns:<topic>              layer messaging  Aws::SNS::Client (topic_arn: -> lastSegment)
+#   db:dynamodb:<table>            layer data       Aws::DynamoDB::Client (table_name:)
+#   cloud:lambda:<fn>              layer cloud      Aws::Lambda::Client#invoke (function_name:)
+#   queue:kinesis:<s> / queue:firehose:<s>          Aws::Kinesis / Aws::Firehose put_record(s)
+#   cloud:secretsmanager:<id>      layer telemetry  Aws::SecretsManager::Client
+#   db:sql:<table>                 layer data       ActiveRecord models / queries, schema.rb + migrations
+#   db:redis                       layer data       redis-rb commands
+#   queue:redis:<channel|stream>   layer messaging  redis-rb publish/subscribe/xadd/xread(group)
+#   saas:stripe, saas:openai, saas:anthropic, saas:twilio
+#
+# Ruby specifics (see ruby.ts):
+# - A constant path is the "import": `Aws::S3::Client.new` -> module "Aws::S3::Client", so packages are
+#   matched with importPrefix ["X", "X::*"]. `.new` sets ctorName to the class name (`Client`).
+# - Keyword arguments `put_object(bucket: "b")` are kwargs (`kwarg:bucket`).
+# - calleePath segments lose a trailing `!` / `?` (`create!` -> `create`, `exists?` -> `exists`).
+# - ActiveRecord: a constant naming a model (scan-wide index of `class X < ApplicationRecord`) is bound
+#   to module "ActiveRecord", ctorName "Model", ctorArg0 = table (`self.table_name =`, else the Rails
+#   convention snake_case plural, which makes the edge `inferred`); `u = User.find(...)` etc. give a
+#   ctorName "Record" binding for instance writes (`u.save`, `u.update`, `u.destroy`).
+#
+# Known gaps:
+# - aws-sdk resource API (`Aws::S3::Resource.new.bucket("b").object("k").put`): name on an intermediate call.
+# - EventBridge put_events(entries: [{ event_bus_name: }]): captures cannot index arrays -> not modelled.
+# - Mongo (`client[:users].find`) uses element references, not calls -> not modelled.
+# - ruby-openai Azure mode (`OpenAI::Client.new(api_type: :azure)`) is reported as saas:openai.
+pack: ruby
+version: "1.0.0"
+description: aws-sdk (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager), ActiveRecord, redis-rb, Stripe, OpenAI, Anthropic, Twilio for Ruby.
+languages: [rb]
+rules:
+  # ================================================================== aws-sdk S3
+  - id: rb-aws-s3-write
+    description: "Aws::S3::Client#put_object|copy_object|delete_object(s)|multipart(bucket: ...) -> cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: ["Aws::S3", "Aws::S3::*"]
+      callPattern: "put_object|copy_object|delete_object|delete_objects|create_multipart_upload|upload_part|complete_multipart_upload|put_object_tagging|put_object_acl"
+    capture:
+      bucket: "kwarg:bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      label: "S3 {bucket}"
+
+  - id: rb-aws-s3-read
+    description: "Aws::S3::Client#get_object|head_object|list_objects(_v2)|head_bucket(bucket: ...) -> cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: ["Aws::S3", "Aws::S3::*"]
+      callPattern: "get_object|head_object|list_objects|list_objects_v2|head_bucket|get_object_tagging"
+    capture:
+      bucket: "kwarg:bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      label: "S3 {bucket}"
+
+  # ================================================================== aws-sdk SQS / SNS
+  - id: rb-aws-sqs-send
+    description: "Aws::SQS::Client#send_message|send_message_batch(queue_url: ...) -> queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: ["Aws::SQS", "Aws::SQS::*"]
+      callPattern: "send_message|send_message_batch"
+    capture:
+      queue: "kwarg:queue_url|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: rb-aws-sqs-receive
+    description: "Aws::SQS::Client#receive_message(queue_url: ...) -> queue:sqs:<name> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: ["Aws::SQS", "Aws::SQS::*"]
+      callPattern: "receive_message"
+    capture:
+      queue: "kwarg:queue_url|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: rb-aws-sns-publish
+    description: "Aws::SNS::Client#publish|publish_batch(topic_arn: ...) -> queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: ["Aws::SNS", "Aws::SNS::*"]
+      callPattern: "publish|publish_batch"
+    capture:
+      topic: "kwarg:topic_arn|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  # ================================================================== aws-sdk DynamoDB / Lambda / Kinesis / Firehose / Secrets
+  - id: rb-aws-dynamodb-read
+    description: "Aws::DynamoDB::Client#get_item|query|scan|batch_get_item(table_name: ...) -> db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: ["Aws::DynamoDB", "Aws::DynamoDB::*"]
+      callPattern: "get_item|query|scan|describe_table"
+    capture:
+      table: "kwarg:table_name|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: rb-aws-dynamodb-write
+    description: "Aws::DynamoDB::Client#put_item|update_item|delete_item(table_name: ...) -> db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: ["Aws::DynamoDB", "Aws::DynamoDB::*"]
+      callPattern: "put_item|update_item|delete_item"
+    capture:
+      table: "kwarg:table_name|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: rb-aws-lambda-invoke
+    description: "Aws::Lambda::Client#invoke|invoke_async|invoke_with_response_stream(function_name: ...) -> cloud:lambda:<fn>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["Aws::Lambda", "Aws::Lambda::*"]
+      callPattern: "invoke|invoke_async|invoke_with_response_stream"
+    capture:
+      fn: "kwarg:function_name|lastSegment"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      label: "Lambda {fn}"
+
+  - id: rb-aws-kinesis-put
+    description: "Aws::Kinesis::Client#put_record|put_records(stream_name: ...) -> queue:kinesis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: ["Aws::Kinesis", "Aws::Kinesis::*"]
+      callPattern: "put_record|put_records"
+    capture:
+      stream: "kwarg:stream_name"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      label: "Kinesis {stream}"
+
+  - id: rb-aws-firehose-put
+    description: "Aws::Firehose::Client#put_record|put_record_batch(delivery_stream_name: ...) -> queue:firehose:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: ["Aws::Firehose", "Aws::Firehose::*"]
+      callPattern: "put_record|put_record_batch"
+    capture:
+      stream: "kwarg:delivery_stream_name"
+    target:
+      idTemplate: "queue:firehose:{stream}"
+      label: "Firehose {stream}"
+
+  - id: rb-aws-secretsmanager-get
+    description: "Aws::SecretsManager::Client#get_secret_value(secret_id: ...) -> cloud:secretsmanager:<id>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: ["Aws::SecretsManager", "Aws::SecretsManager::*"]
+      callPattern: "get_secret_value"
+    capture:
+      secret: "kwarg:secret_id"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  # ================================================================== ActiveRecord
+  - id: rb-activerecord-model
+    description: "class User < ApplicationRecord (table_name override or Rails convention) -> db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ActiveRecord
+      constructor: Model
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-activerecord-read
+    description: "User.where|find|find_by|all|first|pluck|count|... -> db:sql:<table> (reads)"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: ActiveRecord
+      constructor: Model
+      callPattern: "where|find|find_by|find_each|find_in_batches|in_batches|all|first|last|take|sole|find_sole_by|pluck|pick|ids|count|exists|order|limit|offset|joins|left_joins|includes|eager_load|preload|select|sum|average|minimum|maximum|group|distinct|find_by_sql|none|unscoped.**"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-activerecord-write
+    description: "User.create|insert_all|upsert_all|update_all|delete_all|destroy_all|... (also at the end of a scope chain) -> db:sql:<table> (writes)"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: ActiveRecord
+      constructor: Model
+      callPattern: "**.create|insert|insert_all|upsert|upsert_all|update|update_all|delete|delete_all|destroy|destroy_all|find_or_create_by|create_or_find_by|increment_counter|decrement_counter|update_counters"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-activerecord-record-write
+    description: "u = User.find(...) / User.new(...); u.save|update|destroy|... -> db:sql:<table> (writes)"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: ActiveRecord
+      constructor: Record
+      callPattern: "save|update|update_attribute|update_attributes|update_column|update_columns|destroy|delete|touch|increment|decrement|toggle"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-activerecord-schema-table
+    description: "db/schema.rb / migrations `create_table \"users\"` -> db:sql:users (contract table owned by this service)"
+    layer: data
+    nodeKind: table
+    edgeKind: defines
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "ActiveRecord::Schema"
+      constructor: create_table
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Redis (redis-rb)
+  - id: rb-redis-pubsub-publish
+    description: "redis.publish(\"channel\", msg) / redis.xadd(\"stream\", {...}) -> queue:redis:<channel|stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: ["Redis", "Redis::*"]
+      constructor: [Redis, Client, current]
+      callPattern: "publish|spublish|xadd"
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: rb-redis-pubsub-subscribe
+    description: "redis.subscribe|psubscribe|ssubscribe(\"channel\") / xread(\"stream\", id) -> queue:redis:<channel|stream> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: ["Redis", "Redis::*"]
+      constructor: [Redis, Client, current]
+      callPattern: "subscribe|psubscribe|ssubscribe|subscribe_with_timeout|xread"
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: rb-redis-stream-readgroup
+    description: "redis.xreadgroup(group, consumer, \"stream\", \">\") -> queue:redis:<stream> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: ["Redis", "Redis::*"]
+      constructor: [Redis, Client, current]
+      callPattern: "xreadgroup"
+    capture:
+      channel: "arg2"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: rb-redis-command
+    description: "redis-rb: r = Redis.new(...); r.get|set|hget|lpush|... -> db:redis (pub/sub + streams excluded: see above)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: ["Redis", "Redis::*"]
+      constructor: [Redis, Client, current]
+      callPattern: "get|set|setex|setnx|mget|mset|getset|getdel|del|unlink|exists|expire|expireat|ttl|pttl|persist|incr|incrby|decr|decrby|append|keys|scan|hget|hset|hsetnx|hmget|hmset|hgetall|hdel|hincrby|hkeys|hvals|hlen|hexists|lpush|rpush|lpop|rpop|blpop|brpop|lrange|llen|lrem|ltrim|lindex|sadd|srem|smembers|sismember|scard|spop|zadd|zrem|zrange|zrevrange|zrangebyscore|zscore|zincrby|zcard|zrank|pipelined|multi|watch|eval|evalsha|flushdb|ping|info|pfadd|pfcount|geoadd|xlen|xrange|xdel|xtrim|xack|xgroup"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  # ================================================================== SaaS
+  - id: rb-stripe
+    description: "Stripe::Charge.create(...), Stripe::PaymentIntent.retrieve(...), Stripe::StripeClient.new(...).v1.customers.create(...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "Stripe::*"
+      callPattern: ["create|retrieve|update|list|delete|search|capture|confirm|cancel|pay|void_invoice|finalize_invoice|construct_from|create_login_link", "**.create|retrieve|update|list|delete|search|capture|confirm|cancel"]
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe API"
+
+  - id: rb-openai
+    description: "openai-ruby (client.chat.completions.create, client.responses.create, ...) and ruby-openai (client.chat(parameters: ...), client.embeddings(...))"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["OpenAI", "OpenAI::*"]
+      constructor: [Client, OpenAI]
+      callPattern:
+        - "chat|completions|embeddings|moderations|edits"
+        - "chat.completions.create|stream|stream_raw"
+        - "responses.create|stream|retrieve"
+        - "embeddings.create"
+        - "moderations.create"
+        - "images.generate|edit|create_variation|variations"
+        - "audio.transcribe|translate|speech"
+        - "audio.*.create"
+        - "files.*"
+        - "batches.*"
+        - "assistants.*"
+        - "threads.*"
+        - "threads.*.*"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: rb-anthropic
+    description: "anthropic-sdk-ruby: Anthropic::Client.new; client.messages.create|stream|count_tokens (incl. beta, batches)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["Anthropic", "Anthropic::*"]
+      constructor: [Client, Anthropic]
+      callPattern:
+        - "messages.create|stream|stream_raw|count_tokens"
+        - "messages.batches.create"
+        - "beta.messages.create|stream|count_tokens"
+        - "completions.create"
+    target:
+      idTemplate: "saas:anthropic"
+      label: "Anthropic API"
+
+  - id: rb-twilio
+    description: "twilio-ruby: Twilio::REST::Client.new(sid, token); client.messages.create(...), client.calls.create(...), ..."
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["Twilio", "Twilio::*"]
+      constructor: Client
+      callPattern: "**.create|fetch|list|update|remove|delete|each|page|stream"
+    target:
+      idTemplate: "saas:twilio"
+      label: "Twilio API"

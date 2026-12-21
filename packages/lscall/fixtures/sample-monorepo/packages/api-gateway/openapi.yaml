@@ -1,0 +1,18 @@
+openapi: 3.0.3
+info:
+  title: API Gateway
+  version: 1.0.0
+x-lscall-service: api-gateway
+paths:
+  /checkout:
+    post:
+      summary: Place an order
+      responses:
+        "202":
+          description: accepted
+  /orders/{id}:
+    get:
+      summary: Fetch an order
+      responses:
+        "200":
+          description: ok

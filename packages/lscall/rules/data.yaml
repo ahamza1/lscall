@@ -1,0 +1,776 @@
+# Built-in rule pack: Data layer (ORMs, SQL drivers, document/KV stores, search, DynamoDB).
+#
+# Canonical ids (src/core/canonical.ts) — db names are lower-cased, so every name capture ends in `|lower`:
+#   db:sql:<table>        relational tables (pg, mysql2, typeorm; drizzle/SQL-migration definitions come from prisma-sql.ts)
+#   db:prisma:<model>     Prisma models (prisma.orderItem -> db:prisma:orderitem, matches `model OrderItem`)
+#   db:mongo:<collection> MongoDB driver collections and Mongoose models
+#   db:redis              Redis is a single keyspace node (keys are not modelled)
+#   queue:redis:<name>    Redis pub/sub channels and streams (layer messaging)
+#   db:elastic[:<index>]  Elasticsearch
+#   db:dynamodb:<table>   DynamoDB
+#
+# Known grammar gaps (documented, not worked around):
+# - Drizzle query builder: db.insert(users) / db.update(users) / db.select().from(users) pass a table
+#   *object* (`const users = pgTable("users", ...)`), which resolveString cannot turn into a literal.
+#   Table definitions are covered by the prisma-sql extractor, not by this pack.
+# - TypeORM getRepository(User) with an entity class is not a literal -> only the string form fires
+#   (argLiteral guard), and the id is the lower-cased entity name, not the @Entity("table") name.
+# - MongoDB: inline chains `db.collection("users").find()` are split into reads_from / writes_to via the
+#   chain-argument capture `arg0@collection`; a collection held in a variable
+#   (`const users = db.collection("users"); users.find()`) keeps the coarse `queries` edge (the derived
+#   binding does not carry the collection name).
+# - Knex: `knex("users")...` chains are split read/write; `knex.select().from("users")` is read via
+#   `arg0@from`; transaction callbacks (`trx("users")`) are unbound parameters and not matched.
+# - Sequelize model classes: table = `tableName` option (static prop, `@Table({...})`, `User.init(_, {...})`)
+#   else the lower-cased class name (Sequelize's runtime pluralisation is NOT applied).
+# - Mongoose: `mongoose.model("User", schema)` is covered; `import { model } from "mongoose"; model(...)`
+#   is a direct call with an empty calleePath that the grammar cannot tell apart from other direct
+#   calls of mongoose named imports. The id is the model name (db:mongo:user), not the pluralised
+#   collection Mongoose derives at runtime.
+# - DynamoDB batch/transact commands (RequestItems / TransactItems keyed by table) are not covered.
+pack: data
+version: "1.0.0"
+description: Prisma, Drizzle, TypeORM, pg, mysql2, Knex, Sequelize, Kysely, Supabase, SQLite, mssql, Neon, MongoDB, Mongoose, Redis (+ pub/sub, streams), Elasticsearch, DynamoDB.
+rules:
+  # ================================================================== Prisma
+  - id: prisma-read
+    description: "prisma.<model>.findMany|findUnique|findFirst|count|aggregate|groupBy(...) -> db:prisma:<model>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "@prisma/client"
+      constructor: PrismaClient
+      callPattern: "*.findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|count|aggregate|groupBy"
+    capture:
+      model: "callee0|lower"
+    target:
+      idTemplate: "db:prisma:{model}"
+      label: "Prisma {model}"
+
+  - id: prisma-write
+    description: "prisma.<model>.create|createMany|update|updateMany|upsert|delete|deleteMany(...) -> db:prisma:<model>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "@prisma/client"
+      constructor: PrismaClient
+      callPattern: "*.create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany"
+    capture:
+      model: "callee0|lower"
+    target:
+      idTemplate: "db:prisma:{model}"
+      label: "Prisma {model}"
+
+  # ================================================================== Drizzle
+  # Table *definitions* (pgTable/mysqlTable/sqliteTable("name", ...)) and TypeORM @Entity("name") are
+  # emitted as db:sql:<name> nodes by the prisma-sql contract extractor (src/extractors/prisma-sql.ts),
+  # so there is no rule for them here. Query-builder calls are a grammar gap (see header).
+
+  # ================================================================== TypeORM
+  - id: typeorm-repository
+    description: "dataSource.getRepository(\"user\") / manager.getRepository(\"user\") (string entity names only)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: typeorm
+      callPattern: "**.getRepository"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: typeorm-raw-query
+    description: "dataSource.query(\"SELECT ... FROM orders\") -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: typeorm
+      callPattern: "**.query"
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== pg / mysql2 raw SQL
+  # pool.query("SELECT ... FROM orders"), client.query(...), conn.execute(...). The table is the first
+  # identifier after FROM/INTO/UPDATE/JOIN/TABLE. Dynamic SQL becomes db:sql:<dynamic> (+ unresolved).
+  - id: pg-query
+    description: "pg Pool/Client .query(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: pg
+      callPattern: "**.query"
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: mysql2-query
+    description: "mysql2 pool/connection .query|execute(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: mysql2
+      callPattern: "**.query|execute"
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Knex
+  # const db = knex(config); db("users").where(...).select() -> read; db("users").insert(...) -> write.
+  # The table is the argument of the direct root call (`arg0@()`); the whole chain is classified at its
+  # outermost call.
+  - id: knex-read
+    description: "knex(\"users\").where(..).select|first|... (no write op in the chain) -> db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: knex
+      callPattern: "**"
+      notCallPattern: ["**.insert|update|del|delete|truncate|upsert|increment|decrement|merge.**", "raw|schema|transaction|destroy|migrate|seed.**"]
+      outermost: true
+      argLiteral: { index: 0, at: "()" }
+    capture:
+      table: "arg0@()|firstWord|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: knex-write
+    description: "knex(\"users\").insert|update|del|delete|upsert|...(..) -> db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: knex
+      callPattern: "**.insert|update|del|delete|truncate|upsert|increment|decrement|merge.**"
+      argLiteral: { index: 0, at: "()" }
+    capture:
+      table: "arg0@()|firstWord|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: knex-from-read
+    description: "knex.select(..).from(\"users\") -> db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: knex
+      callPattern: "**.from.**"
+      notCallPattern: "**.insert|update|del|delete|truncate|upsert|increment|decrement|merge.**"
+      outermost: true
+      argLiteral: { index: 0, at: from }
+    capture:
+      table: "arg0@from|firstWord|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: knex-into-write
+    description: "knex.insert(..).into(\"users\") / knex.update(..).table(\"users\") -> db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: knex
+      callPattern: "**.into|table.**"
+    capture:
+      table: "arg0@into|firstWord|lower"
+      table2: "arg0@table|firstWord|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      fallbackIdTemplate: "db:sql:{table2}"
+      label: "SQL {table}"
+
+  - id: knex-raw
+    description: "knex.raw(\"SELECT .. FROM orders\") -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: knex
+      callPattern: "raw"
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Sequelize
+  - id: sequelize-define
+    description: "sequelize.define(\"User\", attrs, { tableName }) -> db:sql:<tableName | user>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [sequelize, sequelize-typescript]
+      callPattern: "define"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg2.tableName|lower"
+      model: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      fallbackIdTemplate: "db:sql:{model}"
+      label: "SQL {table}"
+
+  - id: sequelize-query
+    description: "sequelize.query(\"SELECT .. FROM orders\") -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [sequelize, sequelize-typescript]
+      callPattern: "query"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # Model classes: class User extends Model {} (+ User.init(attrs, { tableName }) / static tableName / @Table)
+  - id: sequelize-model-read
+    description: "User.findAll|findOne|findByPk|findAndCountAll|findOrCreate|count|max|min|sum|aggregate(..) on a Model subclass -> db:sql:<tableName | user>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: [sequelize, sequelize-typescript]
+      constructor: Model
+      callPattern: "findAll|findOne|findByPk|findAndCountAll|findOrCreate|count|max|min|sum|aggregate"
+    capture:
+      table: "classProp:tableName|lower"
+      model: "class|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      fallbackIdTemplate: "db:sql:{model}"
+      label: "SQL {table}"
+
+  - id: sequelize-model-write
+    description: "User.create|bulkCreate|update|destroy|upsert|truncate|increment|decrement|restore(..) on a Model subclass -> db:sql:<tableName | user>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [sequelize, sequelize-typescript]
+      constructor: Model
+      callPattern: "create|bulkCreate|update|destroy|upsert|truncate|increment|decrement|restore"
+    capture:
+      table: "classProp:tableName|lower"
+      model: "class|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      fallbackIdTemplate: "db:sql:{model}"
+      label: "SQL {table}"
+
+  # ================================================================== Kysely
+  - id: kysely-read
+    description: "db.selectFrom(\"users as u\") -> db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: kysely
+      callPattern: "**.selectFrom"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|firstWord|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: kysely-write
+    description: "db.insertInto|updateTable|deleteFrom|replaceInto|mergeInto(\"users\") -> db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: kysely
+      callPattern: "**.insertInto|updateTable|deleteFrom|replaceInto|mergeInto"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|firstWord|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Supabase (Postgres tables)
+  # const supabase = createClient(url, key); supabase.from("orders").select() -> read. Anchored at the
+  # first segment so supabase.storage.from("bucket") does not match.
+  - id: supabase-table-read
+    description: "supabase.from(\"orders\").select(..) -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "@supabase/supabase-js"
+      callPattern: "from.select.**"
+      argLiteral: { index: 0, at: from }
+    capture:
+      table: "arg0@from|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: supabase-table-write
+    description: "supabase.from(\"orders\").insert|update|upsert|delete(..) -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "@supabase/supabase-js"
+      callPattern: "from.insert|update|upsert|delete.**"
+      argLiteral: { index: 0, at: from }
+    capture:
+      table: "arg0@from|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== SQLite / mssql / Neon raw SQL
+  - id: better-sqlite3-sql
+    description: "better-sqlite3 db.prepare|exec(sql), sqlite3/sqlite db.run|get|all|each(sql) -> db:sql:<first table> (SQL text only)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [better-sqlite3, sqlite3, sqlite]
+      callPattern: "prepare|exec|run|get|all|each"
+      argLiteral: { index: 0, pattern: "\\b(?:[Ff][Rr][Oo][Mm]|[Ii][Nn][Tt][Oo]|[Uu][Pp][Dd][Aa][Tt][Ee]|[Jj][Oo][Ii][Nn]|[Tt][Aa][Bb][Ll][Ee])\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: mssql-query
+    description: "mssql request.query(sql) / pool.request().query(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [mssql, "mssql/*"]
+      callPattern: ["**.query|batch", "query|batch"]
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: neon-query
+    description: "@neondatabase/serverless sql(\"..\") / sql.query(..) / pool.query(..) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "@neondatabase/serverless"
+      callPattern: "**"
+      argLiteral: { index: 0, pattern: "\\b(?:[Ff][Rr][Oo][Mm]|[Ii][Nn][Tt][Oo]|[Uu][Pp][Dd][Aa][Tt][Ee]|[Jj][Oo][Ii][Nn]|[Tt][Aa][Bb][Ll][Ee])\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== MongoDB driver
+  # client.db("shop").collection("users")  -> calleePath ["db","collection"]
+  # const db = client.db("shop"); db.collection("users") -> ["collection"] (db inherits MongoClient)
+  # Inline chains are split read/write (mongodb-read / mongodb-write); the coarse `queries` edge remains
+  # for a collection that is not called on in the same chain (`const users = db.collection("users")`) and
+  # for other operations (mongodb-collection-op).
+  - id: mongodb-collection
+    description: "MongoClient ... .collection(\"name\") (not chained) -> db:mongo:<name>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: mongodb
+      constructor: MongoClient
+      callPattern: "**.collection"
+      outermost: true
+    capture:
+      collection: "arg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: mongodb-read
+    description: "db.collection(\"users\").find|findOne|aggregate|..(..) -> db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: mongodb
+      constructor: MongoClient
+      callPattern: "**.collection.find|findOne|aggregate|countDocuments|estimatedDocumentCount|distinct|watch|listIndexes.**"
+      argLiteral: { index: 0, at: collection }
+    capture:
+      collection: "arg0@collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: mongodb-write
+    description: "db.collection(\"users\").insertOne|updateMany|deleteOne|..(..) -> db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: mongodb
+      constructor: MongoClient
+      callPattern: "**.collection.insertOne|insertMany|updateOne|updateMany|replaceOne|deleteOne|deleteMany|findOneAndUpdate|findOneAndReplace|findOneAndDelete|bulkWrite|createIndex|createIndexes|dropIndex|drop|rename.**"
+      argLiteral: { index: 0, at: collection }
+    capture:
+      collection: "arg0@collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: mongodb-collection-op
+    description: "db.collection(\"users\").<other op>(..) -> db:mongo:users (queries)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: mongodb
+      constructor: MongoClient
+      callPattern: "**.collection.*"
+      notCallPattern: ["**.collection.find|findOne|aggregate|countDocuments|estimatedDocumentCount|distinct|watch|listIndexes", "**.collection.insertOne|insertMany|updateOne|updateMany|replaceOne|deleteOne|deleteMany|findOneAndUpdate|findOneAndReplace|findOneAndDelete|bulkWrite|createIndex|createIndexes|dropIndex|drop|rename"]
+      argLiteral: { index: 0, at: collection }
+    capture:
+      collection: "arg0@collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  # ================================================================== Mongoose
+  - id: mongoose-model
+    description: "mongoose.model(\"User\", schema) -> db:mongo:user"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: mongoose
+      callPattern: "model"
+      argLiteral: { index: 0 }
+    capture:
+      collection: "arg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  # ================================================================== Redis
+  # Any single-segment command on a client (redis.get, client.hSet, ...). Construction
+  # (`new Redis()`, `createClient()`) has an empty calleePath and does not match. Pub/sub and stream
+  # commands are excluded (notCallPattern): they are queue:redis:<channel|stream> (rules below).
+  - id: ioredis-command
+    description: "ioredis: redis.<command>(...) -> db:redis (pub/sub + streams excluded)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: ioredis
+      callPattern: "*"
+      notCallPattern: "publish|spublish|subscribe|ssubscribe|psubscribe|unsubscribe|sunsubscribe|punsubscribe|xadd|xread|xreadgroup"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  - id: node-redis-command
+    description: "redis (node-redis v4+): client.<command>(...) -> db:redis (pub/sub + streams excluded)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: redis
+      callPattern: "*"
+      notCallPattern: "publish|sPublish|subscribe|sSubscribe|pSubscribe|unsubscribe|sUnsubscribe|pUnsubscribe|xAdd|xRead|xReadGroup|PUBLISH|SPUBLISH|SUBSCRIBE|SSUBSCRIBE|PSUBSCRIBE|XADD|XREAD|XREADGROUP"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  # ================================================================== Redis pub/sub + streams -> queue:redis:<name>
+  # Layer messaging. Only the first channel / stream of a multi-name call is modelled.
+  - id: ioredis-publish
+    description: "ioredis redis.publish|spublish(channel, msg) / xadd(stream, ...) -> queue:redis:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: ioredis
+      callPattern: "publish|spublish|xadd"
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: ioredis-subscribe
+    description: "ioredis sub.subscribe|psubscribe|ssubscribe(channel, ...) -> queue:redis:<channel> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: ioredis
+      callPattern: "subscribe|psubscribe|ssubscribe"
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: ioredis-xread
+    description: "ioredis redis.xread|xreadgroup(..., \"STREAMS\", stream, id) -> queue:redis:<stream> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: ioredis
+      callPattern: "xread|xreadgroup"
+    capture:
+      channel: "argAfter:STREAMS"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: node-redis-publish
+    description: "node-redis client.publish|sPublish(channel, msg) / xAdd(stream, id, fields) -> queue:redis:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: redis
+      callPattern: "publish|sPublish|xAdd|PUBLISH|SPUBLISH|XADD"
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: node-redis-subscribe
+    description: "node-redis sub.subscribe|pSubscribe|sSubscribe(channel, listener) -> queue:redis:<channel> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: redis
+      callPattern: "subscribe|pSubscribe|sSubscribe|SUBSCRIBE|PSUBSCRIBE|SSUBSCRIBE"
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: node-redis-xread
+    description: "node-redis client.xRead({ key, id }) -> queue:redis:<key> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: redis
+      callPattern: "xRead|XREAD"
+    capture:
+      channel: "arg0.key"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: node-redis-xreadgroup
+    description: "node-redis client.xReadGroup(group, consumer, { key, id }) -> queue:redis:<key> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: redis
+      callPattern: "xReadGroup|XREADGROUP"
+    capture:
+      channel: "arg2.key"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  # ================================================================== Elasticsearch
+  - id: elastic-read
+    description: "es.search|get|count|msearch|mget({ index }) -> db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "@elastic/elasticsearch"
+      callPattern: "search|get|count|msearch|mget|exists|scroll"
+    capture:
+      index: "arg0.index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-write
+    description: "es.index|bulk|update|delete|create|updateByQuery|deleteByQuery({ index }) -> db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "@elastic/elasticsearch"
+      callPattern: "index|bulk|update|delete|create|updateByQuery|deleteByQuery"
+    capture:
+      index: "arg0.index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  # ================================================================== DynamoDB
+  # Low-level client (@aws-sdk/client-dynamodb) and DocumentClient (@aws-sdk/lib-dynamodb,
+  # `DynamoDBDocumentClient.from(client)`): client.send(new XCommand({ TableName })).
+  - id: dynamodb-read
+    description: "send(new GetItemCommand|QueryCommand|ScanCommand|GetCommand({ TableName })) -> db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: ["@aws-sdk/client-dynamodb", "@aws-sdk/lib-dynamodb"]
+      callPattern: send
+      argNew:
+        index: 0
+        name: [GetItemCommand, QueryCommand, ScanCommand, DescribeTableCommand, GetCommand]
+    capture:
+      table: "arg0.TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-write
+    description: "send(new PutItemCommand|UpdateItemCommand|DeleteItemCommand|PutCommand|UpdateCommand|DeleteCommand({ TableName }))"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: ["@aws-sdk/client-dynamodb", "@aws-sdk/lib-dynamodb"]
+      callPattern: send
+      argNew:
+        index: 0
+        name: [PutItemCommand, UpdateItemCommand, DeleteItemCommand, PutCommand, UpdateCommand, DeleteCommand]
+    capture:
+      table: "arg0.TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  # ================================================================== GCP / Google AI (import-level dependencies)
+  # Static ids: project/instance/database names come from runtime config, not source.
+
+  - id: gcp-spanner-ts
+    description: "@google-cloud/spanner client import"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["@google-cloud/spanner"]
+    target:
+      idTemplate: "db:spanner"
+      label: "Cloud Spanner"
+
+  - id: gcp-alloydb-ts
+    description: "AlloyDB connector import"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["@google-cloud/alloydb-connector"]
+    target:
+      idTemplate: "db:alloydb"
+      label: "AlloyDB"
+
+  - id: gcp-bigquery-ts
+    description: "@google-cloud/bigquery client import"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["@google-cloud/bigquery"]
+    target:
+      idTemplate: "db:bigquery"
+      label: "BigQuery"
+
+  - id: gcp-bigtable-ts
+    description: "@google-cloud/bigtable client import"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["@google-cloud/bigtable"]
+    target:
+      idTemplate: "db:bigtable"
+      label: "Cloud Bigtable"

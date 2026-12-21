@@ -1,0 +1,55 @@
+py-orders  [service · Apps · exact]
+  3 in · 6 out · http 2, db 1 · 4 warnings
+  id service:py-orders · depth 2 · hidden layers: telemetry
+
+Callers (1)
+  ts-web  [service · Apps · hop -1]  1 warning
+    ts-web -> py-orders: GET /orders/{id}, POST /orders
+      http_call x2 · exact
+      ! path parameter(s) templated: id
+      at ts-web:src/api.ts:7, ts-web:src/api.ts:12
+
+Callees (9)
+  go-billing  [service · Apps · hop +1]  2 warnings
+    py-orders -> go-billing: POST /billing/charges
+      http_call x1 · inferred
+      ! env BILLING_URL from .env.example
+      at py-orders:app/billing.py:8
+  SQL orders  [table · Data · hop +1]
+    py-orders -> SQL orders: queries
+      queries x1 · exact
+      at py-orders:app/models.py:10
+  orders.created  [queue · Messaging · hop +1]
+    py-orders -> orders.created: pub orders.created
+      publishes x1 · exact
+      at py-orders:app/events.py:13
+  send_receipt  [queue · Messaging · hop +1]  1 warning
+    py-orders -> send_receipt: pub send_receipt
+      publishes x1 · inferred
+      ! celery task name assumed to be the function name (send_receipt imported from .tasks)
+      at py-orders:app/main.py:30
+  Stripe API  [external_api · SaaS · hop +1]
+    py-orders -> Stripe API: http
+      http_call x1 · exact
+      at py-orders:app/main.py:27
+  S3 order-receipts  [cloud_resource · Cloud · hop +1]
+    py-orders -> S3 order-receipts: writes
+      writes_to x1 · exact
+      at py-orders:app/tasks.py:10
+  java-notify  [service · Apps · hop +2]  1 warning
+    orders.created -> java-notify: sub orders.created
+      consumes x1 · exact
+      at java-notify:src/main/java/com/acme/notify/OrderEventsListener.java:18
+  SQL payments  [table · Data · hop +2]
+    go-billing -> SQL payments: reads, writes
+      reads_from x1, writes_to x1 · exact
+      at go-billing:internal/store/store.go:24, go-billing:internal/store/store.go:30
+  payments.settled  [queue · Messaging · hop +2]  1 warning
+    go-billing -> payments.settled: pub payments.settled
+      publishes x1 · inferred
+      ! topic resolved via const settledTopic
+      at go-billing:internal/events/events.go:44
+
+Impact (services that break if this fails)
+  direct: java-notify, ts-web
+  indirect: dotnet-ledger (via java-notify)

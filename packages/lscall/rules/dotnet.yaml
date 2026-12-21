@@ -1,0 +1,1114 @@
+# Built-in rule pack: .NET SDKs (C#). Applies to `cs` files only.
+#
+# Facts come from src/extractors/languages/dotnet.ts. `importPrefix` is the C# namespace of the bound
+# type (well-known SDK types are mapped to their namespace even without a `using`); `constructor` is the
+# simple type name of the binding (field / parameter / local type, `new T()`, or the static factory type
+# such as ConnectionMultiplexer). Derived bindings (`var db = redis.GetDatabase()`,
+# `var sender = client.CreateSender("q")`) inherit the constructor of their root.
+#
+# Canonical ids reuse the TS packs: cloud:s3:<bucket>, queue:sqs:<name>, cloud:azureblob:<container>,
+# queue:servicebus:<name>, saas:stripe, db:redis, db:sql:<table>.
+#
+# EF Core: the extractor emits synthetic calls with constructor `DbSet` whose ctorArg0 is the table name
+# ([Table("x")] > ToTable("x") > DbSet property name) and calleePath [<DbSet property>, ...methods]
+# (outermost call of each chain only). Read vs write is decided by the LAST method of the chain.
+#
+# Known grammar gaps:
+# - AWS request objects built outside the call (`var req = new PutObjectRequest { .. }`) resolve only
+#   when the variable is a same-file single assignment (the extractor then passes the `new` expression).
+# - MongoDB: an injected IMongoCollection<T> with no visible GetCollection("x") has no name (no edge).
+# - EventBridge: only the first EventBusName of the request's Entries is used.
+# - Gemini stays import-level (gemini-cs); a call-level rule would only duplicate the same edge.
+# - Stripe: every `*Service` type is bound to `Stripe` only when the file has `using Stripe;`.
+# - Dapper extension methods are matched on the connection binding (SqlConnection, NpgsqlConnection, ...),
+#   not on the `using Dapper;` import.
+pack: dotnet
+version: "1.0.0"
+description: AWS SDK for .NET (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Azure Blob / Service Bus / Key Vault / OpenAI, GCP Pub/Sub, OpenAI, Anthropic, RabbitMQ.Client, MongoDB.Driver, Stripe.net, StackExchange.Redis (incl. pub/sub + streams), Dapper / ADO.NET, EF Core.
+languages: [cs]
+rules:
+  # ================================================================== AWS S3
+  - id: aws-s3-write
+    description: "s3.PutObjectAsync(new PutObjectRequest { BucketName = \"b\" }) -> cloud:s3:<b>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: Amazon.S3
+      constructor: [AmazonS3Client, IAmazonS3]
+      callPattern: "PutObjectAsync|PutObject|CopyObjectAsync|DeleteObjectAsync|DeleteObjectsAsync|InitiateMultipartUploadAsync|UploadPartAsync|CompleteMultipartUploadAsync"
+      argNew:
+        index: 0
+        name: [PutObjectRequest, CopyObjectRequest, DeleteObjectRequest, DeleteObjectsRequest, InitiateMultipartUploadRequest, UploadPartRequest, CompleteMultipartUploadRequest]
+    capture:
+      bucket: "arg0.BucketName"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-read
+    description: "s3.GetObjectAsync(new GetObjectRequest { BucketName = \"b\" }) -> cloud:s3:<b>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: Amazon.S3
+      constructor: [AmazonS3Client, IAmazonS3]
+      callPattern: "GetObjectAsync|GetObject|ListObjectsV2Async|ListObjectsAsync|GetObjectMetadataAsync"
+      argNew:
+        index: 0
+        name: [GetObjectRequest, ListObjectsV2Request, ListObjectsRequest, GetObjectMetadataRequest]
+    capture:
+      bucket: "arg0.BucketName"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-read-positional
+    description: "s3.GetObjectAsync(\"bucket\", \"key\") -> cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: Amazon.S3
+      constructor: [AmazonS3Client, IAmazonS3]
+      callPattern: "GetObjectAsync|GetObjectMetadataAsync|ListObjectsAsync"
+      argLiteral: { index: 0 }
+    capture:
+      bucket: "arg0"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-write-positional
+    description: "s3.DeleteObjectAsync(\"bucket\", \"key\") -> cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: Amazon.S3
+      constructor: [AmazonS3Client, IAmazonS3]
+      callPattern: "DeleteObjectAsync|CopyObjectAsync"
+      argLiteral: { index: 0 }
+    capture:
+      bucket: "arg0"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      label: "S3 {bucket}"
+
+  # ================================================================== AWS SQS
+  - id: aws-sqs-send
+    description: "sqs.SendMessageAsync(new SendMessageRequest { QueueUrl = url }) -> queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Amazon.SQS
+      constructor: [AmazonSQSClient, IAmazonSQS]
+      callPattern: "SendMessageAsync|SendMessageBatchAsync"
+      argNew: { index: 0, name: [SendMessageRequest, SendMessageBatchRequest] }
+    capture:
+      queue: "arg0.QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sqs-send-positional
+    description: "sqs.SendMessageAsync(queueUrl, body) -> queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Amazon.SQS
+      constructor: [AmazonSQSClient, IAmazonSQS]
+      callPattern: "SendMessageAsync"
+      argLiteral: { index: 0 }
+    capture:
+      queue: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sqs-receive
+    description: "sqs.ReceiveMessageAsync(new ReceiveMessageRequest { QueueUrl = url } | url) -> queue:sqs:<name> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: Amazon.SQS
+      constructor: [AmazonSQSClient, IAmazonSQS]
+      callPattern: "ReceiveMessageAsync"
+      argNew: { index: 0, name: ReceiveMessageRequest }
+    capture:
+      queue: "arg0.QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sqs-receive-positional
+    description: "sqs.ReceiveMessageAsync(queueUrl) -> queue:sqs:<name> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: Amazon.SQS
+      constructor: [AmazonSQSClient, IAmazonSQS]
+      callPattern: "ReceiveMessageAsync"
+      argLiteral: { index: 0 }
+    capture:
+      queue: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  # ================================================================== Azure Blob Storage
+  - id: azure-blob-container
+    description: "blobService.GetBlobContainerClient(\"invoices\") / new BlobContainerClient(cs, \"invoices\") -> cloud:azureblob:<name>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: Azure.Storage.Blobs
+      constructor: BlobServiceClient
+      callPattern: "GetBlobContainerClient|CreateBlobContainerAsync|CreateBlobContainer|DeleteBlobContainerAsync"
+    capture:
+      container: "arg0"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-blob-container-new
+    description: "new BlobContainerClient(connectionString, \"invoices\") -> cloud:azureblob:<name>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: new
+      importPrefix: Azure.Storage.Blobs
+      constructor: BlobContainerClient
+    capture:
+      container: "arg1"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  # ================================================================== Azure Service Bus
+  - id: azure-servicebus-sender
+    description: "sbClient.CreateSender(\"orders\") -> publishes queue:servicebus:orders"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Azure.Messaging.ServiceBus
+      constructor: ServiceBusClient
+      callPattern: "CreateSender"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-receiver
+    description: "sbClient.CreateProcessor|CreateReceiver(\"orders\") -> queue:servicebus:orders consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: Azure.Messaging.ServiceBus
+      constructor: ServiceBusClient
+      callPattern: "CreateProcessor|CreateReceiver|CreateSessionProcessor|AcceptNextSessionAsync|AcceptSessionAsync"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  # ================================================================== Stripe.net
+  - id: stripe-service
+    description: "new PaymentIntentService().CreateAsync(opts) / customerService.GetAsync(id) -> saas:stripe"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: Stripe
+      callPattern: "Create|CreateAsync|Get|GetAsync|Update|UpdateAsync|List|ListAsync|ListAutoPaging|ListAutoPagingAsync|Delete|DeleteAsync|Cancel|CancelAsync|Capture|CaptureAsync|Confirm|ConfirmAsync|Search|SearchAsync"
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe API"
+
+  # ================================================================== StackExchange.Redis
+  # Any call on a multiplexer / database binding (GetDatabase, StringGetAsync, HashSetAsync, ...).
+  - id: stackexchange-redis-command
+    description: "redis.GetDatabase().StringSetAsync(..) / db.HashGetAsync(..) -> db:redis"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: StackExchange.Redis
+      callPattern: "**"
+      # pub/sub and stream producer/consumer calls are queue:redis:<name> (redis-pubsub-* / redis-stream-*)
+      notCallPattern: "**.GetSubscriber|Publish|PublishAsync|Subscribe|SubscribeAsync|Unsubscribe|UnsubscribeAsync|UnsubscribeAll|UnsubscribeAllAsync|StreamAdd|StreamAddAsync|StreamRead|StreamReadAsync|StreamReadGroup|StreamReadGroupAsync.**"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  # IDistributedCache backed by Redis: the registration is the only place Redis appears in code
+  - id: aspnet-redis-cache
+    description: "services.AddStackExchangeRedisCache(..) -> db:redis"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: Microsoft.Extensions.DependencyInjection
+      constructor: IServiceCollection
+      callPattern: "AddStackExchangeRedisCache"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  # ================================================================== Dapper / ADO.NET
+  - id: dapper-query
+    description: "conn.QueryAsync<T>(\"SELECT ... FROM orders\") -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, Microsoft.Data.Sqlite, System.Data, System.Data.Common, Dapper]
+      callPattern: "Query|QueryAsync|QueryFirst|QueryFirstAsync|QueryFirstOrDefault|QueryFirstOrDefaultAsync|QuerySingle|QuerySingleAsync|QuerySingleOrDefault|QuerySingleOrDefaultAsync|QueryMultiple|QueryMultipleAsync|ExecuteScalar|ExecuteScalarAsync|ExecuteReader|ExecuteReaderAsync"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: dapper-execute
+    description: "conn.ExecuteAsync(\"INSERT INTO orders ...\") -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, Microsoft.Data.Sqlite, System.Data, System.Data.Common, Dapper]
+      callPattern: "Execute|ExecuteAsync"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: adonet-command
+    description: "new SqlCommand|NpgsqlCommand(\"SELECT ... FROM orders\", conn) -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, Microsoft.Data.Sqlite]
+      constructor: [SqlCommand, NpgsqlCommand, MySqlCommand, SqliteCommand]
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== EF Core
+  - id: efcore-write
+    description: "db.LedgerEntries.Add|Update|Remove(..) / ExecuteDeleteAsync() -> db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: Microsoft.EntityFrameworkCore
+      constructor: DbSet
+      callPattern: "**.Add|AddAsync|AddRange|AddRangeAsync|Update|UpdateRange|Remove|RemoveRange|Attach|AttachRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: efcore-read
+    description: "db.LedgerEntries.Where(..).ToListAsync() / FindAsync(id) -> db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: Microsoft.EntityFrameworkCore
+      constructor: DbSet
+      callPattern: "**.Find|FindAsync|First|FirstAsync|FirstOrDefault|FirstOrDefaultAsync|Single|SingleAsync|SingleOrDefault|SingleOrDefaultAsync|Last|LastAsync|LastOrDefault|LastOrDefaultAsync|ToList|ToListAsync|ToArray|ToArrayAsync|ToDictionary|ToDictionaryAsync|Any|AnyAsync|All|AllAsync|Count|CountAsync|LongCount|LongCountAsync|Sum|SumAsync|Min|MinAsync|Max|MaxAsync|Average|AverageAsync|Contains|ContainsAsync|Where|Select|OrderBy|OrderByDescending|Include|AsNoTracking|AsQueryable|AsAsyncEnumerable|ForEachAsync|FromSqlRaw|FromSqlInterpolated|FromSql"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: efcore-raw-sql
+    description: "db.Database.ExecuteSqlRawAsync(\"UPDATE ledger_entries ...\") -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: Microsoft.EntityFrameworkCore
+      constructor: DbContext
+      callPattern: "Database.ExecuteSqlRaw|ExecuteSqlRawAsync|ExecuteSqlInterpolated|ExecuteSqlInterpolatedAsync|ExecuteSql|ExecuteSqlAsync|SqlQueryRaw|SqlQuery"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== GCP / Google AI (import-level dependencies)
+  # One `uses`/`queries` edge per file that imports the SDK: the target ids carry no resource name
+  # (project/instance/database come from runtime config), so they are static ids.
+
+  - id: gcp-spanner-cs
+    description: "Cloud Spanner client import (cs)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Google.Cloud.Spanner", "Google.Cloud.Spanner.*"]
+    target:
+      idTemplate: "db:spanner"
+      label: "Cloud Spanner"
+
+  - id: gcp-alloydb-cs
+    description: "AlloyDB connector / LangChain AlloyDB import (cs)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Google.Cloud.AlloyDb", "Google.Cloud.AlloyDb.*"]
+    target:
+      idTemplate: "db:alloydb"
+      label: "AlloyDB"
+
+  - id: gcp-bigquery-cs
+    description: "BigQuery client import (cs)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Google.Cloud.BigQuery", "Google.Cloud.BigQuery.*"]
+    target:
+      idTemplate: "db:bigquery"
+      label: "BigQuery"
+
+  - id: gcp-bigtable-cs
+    description: "Cloud Bigtable client import (cs)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Google.Cloud.Bigtable", "Google.Cloud.Bigtable.*"]
+    target:
+      idTemplate: "db:bigtable"
+      label: "Cloud Bigtable"
+
+  - id: gcp-secretmanager-cs
+    description: "GCP Secret Manager client import (cs)"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Google.Cloud.SecretManager", "Google.Cloud.SecretManager.*"]
+    target:
+      idTemplate: "cloud:secretmanager"
+      label: "GCP Secret Manager"
+
+  - id: gemini-cs
+    description: "Google Gemini SDK / LangChain Gemini import (cs)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Google.GenAI", "Google.GenAI.*", "Mscc.GenerativeAI", "Mscc.GenerativeAI.*"]
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  - id: gcp-vertexai-cs
+    description: "Vertex AI client import (cs)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Google.Cloud.AIPlatform", "Google.Cloud.AIPlatform.*"]
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
+
+  # Npgsql speaks the PostgreSQL protocol: AlloyDB, Cloud SQL and self-hosted Postgres are indistinguishable in
+  # source (the host comes from configuration), so this is the honest PostgreSQL node. Python/Go/Java reach AlloyDB
+  # through dedicated connectors, which have their own `db:alloydb` rules.
+  - id: npgsql-import
+    description: "Npgsql (PostgreSQL / AlloyDB protocol) import"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["Npgsql", "Npgsql.*"]
+    target:
+      idTemplate: "db:postgres"
+      label: "PostgreSQL"
+
+  # ================================================================== StackExchange.Redis pub/sub + streams
+  # Channels / stream keys are queues (layer messaging), not the db:redis keyspace node: the generic
+  # stackexchange-redis-command rule excludes these calls (notCallPattern). `RedisChannel.Literal("c")`,
+  # `RedisChannel.Pattern("c.*")` and `new RedisChannel("c", mode)` are reduced to the name by the extractor.
+  - id: redis-pubsub-publish
+    description: "subscriber.Publish(Async)(\"ch\" | RedisChannel.Literal(\"ch\"), msg) / db.PublishAsync(..) -> publishes queue:redis:<ch>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: StackExchange.Redis
+      callPattern: "**.Publish|PublishAsync"
+      argLiteral: { index: 0 }
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis channel {channel}"
+
+  - id: redis-pubsub-subscribe
+    description: "subscriber.Subscribe(Async)(\"ch\", handler) -> queue:redis:<ch> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: StackExchange.Redis
+      callPattern: "**.Subscribe|SubscribeAsync"
+      argLiteral: { index: 0 }
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis channel {channel}"
+
+  - id: redis-stream-add
+    description: "db.StreamAdd(Async)(\"events\", field, value) -> publishes queue:redis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: StackExchange.Redis
+      callPattern: "**.StreamAdd|StreamAddAsync"
+      argLiteral: { index: 0 }
+    capture:
+      stream: "arg0"
+    target:
+      idTemplate: "queue:redis:{stream}"
+      label: "Redis stream {stream}"
+
+  - id: redis-stream-read
+    description: "db.StreamRead(Group)(Async)(\"events\", ..) -> queue:redis:<stream> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: StackExchange.Redis
+      callPattern: "**.StreamRead|StreamReadAsync|StreamReadGroup|StreamReadGroupAsync"
+      argLiteral: { index: 0 }
+    capture:
+      stream: "arg0"
+    target:
+      idTemplate: "queue:redis:{stream}"
+      label: "Redis stream {stream}"
+
+  # ================================================================== LLM SDKs
+  # Official `Anthropic` package (namespace Anthropic) and the community Anthropic.SDK (bound when the file
+  # imports Anthropic.SDK).
+  - id: anthropic-dotnet
+    description: "client.Messages.Create|CreateStreaming|CountTokens(..) / Anthropic.SDK client.Messages.GetClaudeMessageAsync(..) -> saas:anthropic"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [Anthropic, Anthropic.SDK]
+      constructor: [AnthropicClient, IAnthropicClient]
+      callPattern:
+        - "Messages.Create|CreateStreaming|CountTokens|GetClaudeMessageAsync|StreamClaudeMessageAsync"
+        - "Messages.Batches.Create"
+        - "Beta.Messages.Create|CreateStreaming|CountTokens"
+    target:
+      idTemplate: "saas:anthropic"
+      label: "Anthropic API"
+
+  # OpenAI .NET (namespaces OpenAI, OpenAI.Chat, ...). The same client types bind to Azure.AI.OpenAI when the
+  # file imports Azure.AI.OpenAI, and `azureClient.GetChatClient(..)` inherits AzureOpenAIClient, so these
+  # calls never reach this rule from an Azure client (azure-openai-dotnet).
+  - id: openai-dotnet
+    description: "ChatClient.CompleteChat(Async)(..) / new OpenAIClient(key).GetChatClient(m).CompleteChat(..) -> saas:openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [OpenAI, "OpenAI.*"]
+      callPattern: "**.CompleteChat|CompleteChatAsync|CompleteChatStreaming|CompleteChatStreamingAsync|GenerateEmbedding|GenerateEmbeddingAsync|GenerateEmbeddings|GenerateEmbeddingsAsync|GenerateImage|GenerateImageAsync|GenerateImages|GenerateImagesAsync|TranscribeAudio|TranscribeAudioAsync|GenerateSpeech|GenerateSpeechAsync|CreateResponse|CreateResponseAsync|CreateResponseStreaming|CreateResponseStreamingAsync"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: azure-openai-dotnet
+    description: "new AzureOpenAIClient(uri, cred).GetChatClient(deployment).CompleteChat(..) / legacy OpenAIClient.GetChatCompletionsAsync(..) -> saas:azure-openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: Azure.AI.OpenAI
+      callPattern:
+        - "**.CompleteChat|CompleteChatAsync|CompleteChatStreaming|CompleteChatStreamingAsync|GenerateEmbedding|GenerateEmbeddingAsync|GenerateEmbeddings|GenerateEmbeddingsAsync|GenerateImage|GenerateImageAsync|GenerateImages|GenerateImagesAsync|TranscribeAudio|TranscribeAudioAsync|GenerateSpeech|GenerateSpeechAsync|CreateResponse|CreateResponseAsync|CreateResponseStreaming|CreateResponseStreamingAsync"
+        - "**.GetChatCompletions|GetChatCompletionsAsync|GetChatCompletionsStreaming|GetChatCompletionsStreamingAsync|GetCompletions|GetCompletionsAsync|GetEmbeddings|GetEmbeddingsAsync|GetImageGenerations|GetImageGenerationsAsync"
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  - id: aws-bedrock-runtime
+    description: "bedrock.InvokeModelAsync|InvokeModelWithResponseStreamAsync|ConverseAsync|ConverseStreamAsync(..) -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: Amazon.BedrockRuntime
+      constructor: [AmazonBedrockRuntimeClient, IAmazonBedrockRuntime]
+      callPattern: "InvokeModelAsync|InvokeModel|InvokeModelWithResponseStreamAsync|InvokeModelWithResponseStream|ConverseAsync|Converse|ConverseStreamAsync|ConverseStream"
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # ================================================================== AWS Lambda (invoke)
+  # FunctionName as written (name, partial or full ARN), like the TS rule; absent -> cloud:lambda.
+  - id: aws-lambda-invoke
+    description: "lambda.InvokeAsync(new InvokeRequest { FunctionName = \"x\" }) -> cloud:lambda:<x>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: Amazon.Lambda
+      constructor: [AmazonLambdaClient, IAmazonLambda]
+      callPattern: "InvokeAsync|Invoke|InvokeWithResponseStreamAsync"
+      argNew: { index: 0, name: [InvokeRequest, InvokeWithResponseStreamRequest] }
+    capture:
+      fn: "arg0.FunctionName"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      fallbackIdTemplate: "cloud:lambda"
+      label: "Lambda {fn}"
+
+  # ================================================================== RabbitMQ.Client (v6 IModel, v7 IChannel)
+  # Same ids as the amqplib TS rules. Named arguments (`BasicPublish(exchange: "", routingKey: "q", ..)`)
+  # are folded into positional args by the extractor; `string.Empty` reads as "".
+  - id: rabbitmq-publish-exchange
+    description: "channel.BasicPublish(Async)(\"orders\", routingKey, ..) -> publishes queue:rabbitmq:<exchange>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: RabbitMQ.Client
+      callPattern: "**.BasicPublish|BasicPublishAsync"
+      argLiteral: { index: 0, pattern: ".+" }
+    capture:
+      exchange: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{exchange}"
+      label: "RabbitMQ exchange {exchange}"
+
+  - id: rabbitmq-publish-default-exchange
+    description: "channel.BasicPublish(Async)(\"\" | string.Empty, \"q\", ..) -> publishes queue:rabbitmq:<routingKey>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: RabbitMQ.Client
+      callPattern: "**.BasicPublish|BasicPublishAsync"
+      argLiteral: { index: 0, pattern: "^$" }
+    capture:
+      queue: "arg1"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  - id: rabbitmq-consume
+    description: "channel.BasicConsume(Async)|BasicGet(Async)(\"q\", ..) -> queue:rabbitmq:<q> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: RabbitMQ.Client
+      callPattern: "**.BasicConsume|BasicConsumeAsync|BasicGet|BasicGetAsync"
+      argLiteral: { index: 0 }
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  # ================================================================== MongoDB.Driver
+  # `db.GetCollection<T>("users")` (local, field initializer, single assignment in the class, or inline in
+  # the chain) gives a binding with constructor IMongoCollection and ctorArg0 = collection name.
+  # A collection injected without a visible GetCollection call has no name and does not match.
+  - id: mongodb-read
+    description: "users.Find(..).ToListAsync() / Aggregate / CountDocuments(Async) -> reads db:mongo:<collection>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: MongoDB.Driver
+      constructor: IMongoCollection
+      callPattern: "Find|FindAsync|FindSync|Aggregate|AggregateAsync|CountDocuments|CountDocumentsAsync|EstimatedDocumentCount|EstimatedDocumentCountAsync|Distinct|DistinctAsync|AsQueryable|Watch|WatchAsync.**"
+    capture:
+      collection: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: mongodb-write
+    description: "users.InsertOne(Async) / UpdateOne / ReplaceOne / DeleteMany / BulkWrite / FindOneAndUpdate -> writes db:mongo:<collection>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: MongoDB.Driver
+      constructor: IMongoCollection
+      callPattern: "InsertOne|InsertOneAsync|InsertMany|InsertManyAsync|UpdateOne|UpdateOneAsync|UpdateMany|UpdateManyAsync|ReplaceOne|ReplaceOneAsync|DeleteOne|DeleteOneAsync|DeleteMany|DeleteManyAsync|BulkWrite|BulkWriteAsync|FindOneAndUpdate|FindOneAndUpdateAsync|FindOneAndReplace|FindOneAndReplaceAsync|FindOneAndDelete|FindOneAndDeleteAsync"
+    capture:
+      collection: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  # ================================================================== AWS SNS
+  - id: aws-sns-publish
+    description: "sns.PublishAsync(new PublishRequest { TopicArn = arn }) -> publishes queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Amazon.SimpleNotificationService
+      constructor: [AmazonSimpleNotificationServiceClient, IAmazonSimpleNotificationService]
+      callPattern: "PublishAsync|Publish|PublishBatchAsync|PublishBatch"
+      argNew: { index: 0, name: [PublishRequest, PublishBatchRequest] }
+    capture:
+      topic: "arg0.TopicArn|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  - id: aws-sns-publish-positional
+    description: "sns.PublishAsync(topicArn, message) -> publishes queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Amazon.SimpleNotificationService
+      constructor: [AmazonSimpleNotificationServiceClient, IAmazonSimpleNotificationService]
+      callPattern: "PublishAsync|Publish"
+      argLiteral: { index: 0 }
+    capture:
+      topic: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  # ================================================================== AWS DynamoDB
+  # Low-level client (request object or positional table name), DynamoDBContext (table = the model class'
+  # [DynamoDBTable("x")] or the class name, exposed by the extractor as named arg `TableName`), and the
+  # document model `Table.LoadTable(client, "x")` (ctorArg1).
+  - id: dynamodb-read
+    description: "dynamo.GetItemAsync|QueryAsync|ScanAsync(new XRequest { TableName = \"t\" }) -> reads db:dynamodb:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2
+      constructor: [AmazonDynamoDBClient, IAmazonDynamoDB]
+      callPattern: "GetItemAsync|GetItem|QueryAsync|Query|ScanAsync|Scan|DescribeTableAsync|DescribeTable"
+      argNew: { index: 0, name: [GetItemRequest, QueryRequest, ScanRequest, DescribeTableRequest] }
+    capture:
+      table: "arg0.TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-read-positional
+    description: "dynamo.GetItemAsync(\"t\", key) / ScanAsync(\"t\", attrs) -> reads db:dynamodb:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2
+      constructor: [AmazonDynamoDBClient, IAmazonDynamoDB]
+      callPattern: "GetItemAsync|GetItem|ScanAsync|Scan|DescribeTableAsync|DescribeTable"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-write
+    description: "dynamo.PutItemAsync|UpdateItemAsync|DeleteItemAsync(new XRequest { TableName = \"t\" }) -> writes db:dynamodb:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2
+      constructor: [AmazonDynamoDBClient, IAmazonDynamoDB]
+      callPattern: "PutItemAsync|PutItem|UpdateItemAsync|UpdateItem|DeleteItemAsync|DeleteItem"
+      argNew: { index: 0, name: [PutItemRequest, UpdateItemRequest, DeleteItemRequest] }
+    capture:
+      table: "arg0.TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-write-positional
+    description: "dynamo.PutItemAsync(\"t\", item) / DeleteItemAsync(\"t\", key) -> writes db:dynamodb:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2
+      constructor: [AmazonDynamoDBClient, IAmazonDynamoDB]
+      callPattern: "PutItemAsync|PutItem|UpdateItemAsync|UpdateItem|DeleteItemAsync|DeleteItem"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-context-read
+    description: "context.LoadAsync<Order>(id) / QueryAsync<Order>(..) / ScanAsync<Order>(..) -> reads db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2.DataModel
+      constructor: [DynamoDBContext, IDynamoDBContext]
+      callPattern: "LoadAsync|Load|QueryAsync|Query|ScanAsync|Scan|FromQueryAsync|FromQuery|FromScanAsync|FromScan"
+    capture:
+      table: "kwarg:TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-context-write
+    description: "context.SaveAsync(order) / DeleteAsync<Order>(id) -> writes db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2.DataModel
+      constructor: [DynamoDBContext, IDynamoDBContext]
+      callPattern: "SaveAsync|Save|DeleteAsync|Delete"
+    capture:
+      table: "kwarg:TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-table-read
+    description: "Table.LoadTable(client, \"t\").GetItemAsync(..) / Query / Scan -> reads db:dynamodb:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2.DocumentModel
+      constructor: Table
+      callPattern: "GetItemAsync|GetItem|Query|Scan|QueryAsync|ScanAsync"
+    capture:
+      table: "ctorArg1|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-table-write
+    description: "Table.LoadTable(client, \"t\").PutItemAsync(doc) / UpdateItemAsync / DeleteItemAsync -> writes db:dynamodb:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: Amazon.DynamoDBv2.DocumentModel
+      constructor: Table
+      callPattern: "PutItemAsync|PutItem|UpdateItemAsync|UpdateItem|DeleteItemAsync|DeleteItem"
+    capture:
+      table: "ctorArg1|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  # ================================================================== AWS Secrets Manager / Azure Key Vault
+  - id: aws-secretsmanager-get
+    description: "secrets.GetSecretValueAsync(new GetSecretValueRequest { SecretId = \"x\" }) -> cloud:secretsmanager:<x>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: Amazon.SecretsManager
+      constructor: [AmazonSecretsManagerClient, IAmazonSecretsManager]
+      callPattern: "GetSecretValueAsync|GetSecretValue|DescribeSecretAsync|PutSecretValueAsync|UpdateSecretAsync|RotateSecretAsync"
+      argNew: { index: 0, name: [GetSecretValueRequest, DescribeSecretRequest, PutSecretValueRequest, UpdateSecretRequest, RotateSecretRequest] }
+    capture:
+      secret: "arg0.SecretId"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  - id: aws-secretsmanager-create
+    description: "secrets.CreateSecretAsync(new CreateSecretRequest { Name = \"x\" }) -> cloud:secretsmanager:<x>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: Amazon.SecretsManager
+      constructor: [AmazonSecretsManagerClient, IAmazonSecretsManager]
+      callPattern: "CreateSecretAsync|CreateSecret"
+      argNew: { index: 0, name: CreateSecretRequest }
+    capture:
+      secret: "arg0.Name"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  - id: azure-keyvault-secret
+    description: "new SecretClient(uri, cred).GetSecretAsync(\"name\") -> cloud:keyvault:<name>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: Azure.Security.KeyVault.Secrets
+      constructor: SecretClient
+      callPattern: "GetSecret|GetSecretAsync|SetSecret|SetSecretAsync|StartDeleteSecret|StartDeleteSecretAsync"
+    capture:
+      secret: "arg0"
+    target:
+      idTemplate: "cloud:keyvault:{secret}"
+      fallbackIdTemplate: "cloud:keyvault"
+      label: "Key Vault secret {secret}"
+
+  # ================================================================== GCP Pub/Sub (Google.Cloud.PubSub.V1)
+  # `TopicName.FromProjectTopic(p, "t")` / `new TopicName(p, "t")` (and SubscriptionName) are reduced to the
+  # name argument by the extractor; "projects/p/topics/t" strings go through lastSegment.
+  - id: gcp-pubsub-publisher
+    description: "PublisherClient.CreateAsync(TopicName.FromProjectTopic(p, \"t\")).PublishAsync(..) -> publishes queue:pubsub:<t>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Google.Cloud.PubSub.V1
+      constructor: PublisherClient
+      callPattern: "PublishAsync|Publish"
+    capture:
+      topic: "ctorArg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: gcp-pubsub-subscriber
+    description: "SubscriberClient.CreateAsync(SubscriptionName.FromProjectSubscription(p, \"s\")).StartAsync(..) -> queue:pubsub:<s> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: Google.Cloud.PubSub.V1
+      constructor: SubscriberClient
+      callPattern: "StartAsync|Start"
+    capture:
+      subscription: "ctorArg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub subscription {subscription}"
+
+  - id: gcp-pubsub-api-publish
+    description: "PublisherServiceApiClient.Publish(Async)(topicName, messages) -> publishes queue:pubsub:<t>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Google.Cloud.PubSub.V1
+      constructor: PublisherServiceApiClient
+      callPattern: "PublishAsync|Publish"
+      argLiteral: { index: 0 }
+    capture:
+      topic: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: gcp-pubsub-api-pull
+    description: "SubscriberServiceApiClient.Pull(Async)(subscriptionName, ..) -> queue:pubsub:<s> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: Google.Cloud.PubSub.V1
+      constructor: SubscriberServiceApiClient
+      callPattern: "PullAsync|Pull"
+      argLiteral: { index: 0 }
+    capture:
+      subscription: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub subscription {subscription}"
+
+  # ================================================================== AWS EventBridge / Kinesis / Firehose
+  # EventBridge: the extractor exposes the first `EventBusName = ..` of the request's Entries as named arg
+  # `EventBusName` (name or ARN); none -> the default bus.
+  - id: aws-eventbridge-put-events
+    description: "events.PutEventsAsync(new PutEventsRequest { Entries = { new PutEventsRequestEntry { EventBusName = \"b\" } } }) -> queue:eventbridge:<b>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Amazon.EventBridge
+      constructor: [AmazonEventBridgeClient, IAmazonEventBridge]
+      callPattern: "PutEventsAsync|PutEvents"
+    capture:
+      bus: "kwarg:EventBusName|lastSegment"
+    target:
+      idTemplate: "queue:eventbridge:{bus}"
+      fallbackIdTemplate: "queue:eventbridge:default"
+      label: "EventBridge {bus}"
+
+  - id: aws-kinesis-put
+    description: "kinesis.PutRecordAsync|PutRecordsAsync(new PutRecordRequest { StreamName | StreamARN }) -> publishes queue:kinesis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Amazon.Kinesis
+      constructor: [AmazonKinesisClient, IAmazonKinesis]
+      callPattern: "PutRecordAsync|PutRecordsAsync|PutRecord|PutRecords"
+      argNew: { index: 0, name: [PutRecordRequest, PutRecordsRequest] }
+    capture:
+      stream: "arg0.StreamName"
+      streamArn: "arg0.StreamARN|lastSegment"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      fallbackIdTemplate: "queue:kinesis:{streamArn}"
+      label: "Kinesis {stream}"
+
+  # Consumers: GetRecords is keyed by a shard iterator; the iterator request names the stream.
+  - id: aws-kinesis-consume
+    description: "kinesis.GetShardIteratorAsync(new GetShardIteratorRequest { StreamName }) -> queue:kinesis:<stream> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: Amazon.Kinesis
+      constructor: [AmazonKinesisClient, IAmazonKinesis]
+      callPattern: "GetShardIteratorAsync|GetShardIterator"
+      argNew: { index: 0, name: GetShardIteratorRequest }
+    capture:
+      stream: "arg0.StreamName"
+      streamArn: "arg0.StreamARN|lastSegment"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      fallbackIdTemplate: "queue:kinesis:{streamArn}"
+      label: "Kinesis {stream}"
+
+  - id: aws-firehose-put
+    description: "firehose.PutRecordAsync|PutRecordBatchAsync(new PutRecordRequest { DeliveryStreamName = \"x\" }) -> publishes queue:firehose:<x>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: Amazon.KinesisFirehose
+      constructor: [AmazonKinesisFirehoseClient, IAmazonKinesisFirehose]
+      callPattern: "PutRecordAsync|PutRecordBatchAsync|PutRecord|PutRecordBatch"
+      argNew: { index: 0, name: [PutRecordRequest, PutRecordBatchRequest] }
+    capture:
+      stream: "arg0.DeliveryStreamName"
+    target:
+      idTemplate: "queue:firehose:{stream}"
+      label: "Firehose {stream}"

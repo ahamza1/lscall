@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: assistantsvc
+spec:
+  template:
+    spec:
+      containers:
+        - name: server
+          env:
+            - name: TABLE_NAME
+              value: "ASSISTANT_TABLE_NAME_VAL"

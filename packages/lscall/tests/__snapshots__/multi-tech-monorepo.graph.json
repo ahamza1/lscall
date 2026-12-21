@@ -1,0 +1,1464 @@
+{
+  "edgesById": {
+    "graphql:Mutation.updateStock|http_call|service:catalog-graphql": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "graphql:Mutation.updateStock|http_call|service:catalog-graphql",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 14,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "graphql:Mutation.updateStock",
+      "target": "service:catalog-graphql"
+    },
+    "graphql:Query.products|http_call|service:catalog-graphql": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "graphql:Query.products|http_call|service:catalog-graphql",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "graphql:Query.products",
+      "target": "service:catalog-graphql"
+    },
+    "graphql:Query.product|http_call|service:catalog-graphql": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "graphql:Query.product|http_call|service:catalog-graphql",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 9,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "graphql:Query.product",
+      "target": "service:catalog-graphql"
+    },
+    "grpc:acme.inventory.v1.InventoryService/GetStock|rpc_call|service:inventory-svc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:acme.inventory.v1.InventoryService/GetStock|rpc_call|service:inventory-svc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "packages/inventory-svc/proto/inventory.proto",
+          "line": 24,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "grpc:acme.inventory.v1.InventoryService/GetStock",
+      "target": "service:inventory-svc"
+    },
+    "grpc:acme.inventory.v1.InventoryService/ReserveStock|rpc_call|service:inventory-svc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:acme.inventory.v1.InventoryService/ReserveStock|rpc_call|service:inventory-svc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "packages/inventory-svc/proto/inventory.proto",
+          "line": 25,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "grpc:acme.inventory.v1.InventoryService/ReserveStock",
+      "target": "service:inventory-svc"
+    },
+    "http:GET:/orders/summary|http_call|service:orders-api": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/orders/summary|http_call|service:orders-api",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 14,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "http:GET:/orders/summary",
+      "target": "service:orders-api"
+    },
+    "http:GET:/orders|http_call|service:orders-api": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/orders|http_call|service:orders-api",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "http:GET:/orders",
+      "target": "service:orders-api"
+    },
+    "http:POST:/orders|http_call|service:orders-api": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/orders|http_call|service:orders-api",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 18,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "http:POST:/orders",
+      "target": "service:orders-api"
+    },
+    "kafka:orders.created|consumes|service:notifications-worker": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:notifications-worker",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 22,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "kafka:orders.created",
+      "target": "service:notifications-worker"
+    },
+    "queue:bullmq:emails|consumes|service:notifications-worker": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "queue:bullmq:emails|consumes|service:notifications-worker",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 28,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "messaging/bullmq-worker-new",
+      "source": "queue:bullmq:emails",
+      "target": "service:notifications-worker"
+    },
+    "service:files-svc|queries|db:sql:invoices": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "service:files-svc|queries|db:sql:invoices",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 26,
+          "file": "packages/files-svc/src/invoices-repo.ts",
+          "line": 6,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/invoices-repo.ts",
+          "line": 11,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "data/pg-query",
+      "source": "service:files-svc",
+      "target": "db:sql:invoices"
+    },
+    "service:files-svc|reads_from|cloud:s3:acme-uploads-dev": {
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:files-svc|reads_from|cloud:s3:acme-uploads-dev",
+      "kind": "reads_from",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 10,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 12,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "resolvedFrom": [
+        "packages/files-svc/.env.example:2"
+      ],
+      "rule": "cloud-telemetry/aws-s3-read",
+      "source": "service:files-svc",
+      "target": "cloud:s3:acme-uploads-dev"
+    },
+    "service:files-svc|uses|cloud:secretsmanager:prod/files-svc/signing-key": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:files-svc|uses|cloud:secretsmanager:prod/files-svc/signing-key",
+      "kind": "uses",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 21,
+          "file": "packages/files-svc/src/secrets.ts",
+          "line": 7,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "resolvedFrom": [
+        "deploy/k8s/files-svc-configmap.yaml:6"
+      ],
+      "rule": "cloud-telemetry/aws-secretsmanager-get",
+      "source": "service:files-svc",
+      "target": "cloud:secretsmanager:prod/files-svc/signing-key"
+    },
+    "service:files-svc|uses|telemetry:datadog": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:files-svc|uses|telemetry:datadog",
+      "kind": "uses",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/files-svc/src/tracing.ts",
+          "line": 1,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "cloud-telemetry/datadog-import",
+      "source": "service:files-svc",
+      "target": "telemetry:datadog"
+    },
+    "service:files-svc|writes_to|cloud:s3:acme-invoices": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:files-svc|writes_to|cloud:s3:acme-invoices",
+      "kind": "writes_to",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 7,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "cloud-telemetry/aws-s3-write",
+      "source": "service:files-svc",
+      "target": "cloud:s3:acme-invoices"
+    },
+    "service:files-svc|writes_to|cloud:s3:acme-reports-prod": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:files-svc|writes_to|cloud:s3:acme-reports-prod",
+      "kind": "writes_to",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 17,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "resolvedFrom": [
+        "infra/terraform/main.tf:3"
+      ],
+      "rule": "cloud-telemetry/aws-s3-write",
+      "source": "service:files-svc",
+      "target": "cloud:s3:acme-reports-prod"
+    },
+    "service:notifications-worker|http_call|http:GET:/orders/summary": {
+      "ambiguityReason": "process.env.ORDERS_API_URL from docker-compose.yml",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:notifications-worker|http_call|http:GET:/orders/summary",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 26,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "resolvedFrom": [
+        "docker-compose.yml:12"
+      ],
+      "source": "service:notifications-worker",
+      "target": "http:GET:/orders/summary"
+    },
+    "service:notifications-worker|uses|telemetry:sentry": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:notifications-worker|uses|telemetry:sentry",
+      "kind": "uses",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 3,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "cloud-telemetry/sentry-import",
+      "source": "service:notifications-worker",
+      "target": "telemetry:sentry"
+    },
+    "service:orders-api|http_call|http:ANY:<dynamic>": {
+      "ambiguityReason": "URL is not statically resolvable: process.env.STRIPE_WEBHOOK_URL!; unresolved env var: STRIPE_WEBHOOK_URL",
+      "confidence": "dynamic",
+      "count": 1,
+      "id": "service:orders-api|http_call|http:ANY:<dynamic>",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/webhooks.ts",
+          "line": 4,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "service:orders-api",
+      "target": "http:ANY:<dynamic>"
+    },
+    "service:orders-api|http_call|saas:stripe": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:orders-api|http_call|saas:stripe",
+      "kind": "http_call",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 29,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "saas/stripe-api",
+      "source": "service:orders-api",
+      "target": "saas:stripe"
+    },
+    "service:orders-api|publishes|kafka:orders.created": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "service:orders-api|publishes|kafka:orders.created",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 5,
+          "file": "packages/orders-api/asyncapi.yaml",
+          "line": 12,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 35,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "service:orders-api",
+      "target": "kafka:orders.created"
+    },
+    "service:orders-api|publishes|queue:bullmq:emails": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "service:orders-api|publishes|queue:bullmq:emails",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 20,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 8,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 34,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "messaging/bullmq-queue-new",
+      "source": "service:orders-api",
+      "target": "queue:bullmq:emails"
+    },
+    "service:orders-api|queries|db:redis": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "service:orders-api|queries|db:redis",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 21,
+          "file": "packages/orders-api/src/cache.ts",
+          "line": 6,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/cache.ts",
+          "line": 9,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "data/ioredis-command",
+      "source": "service:orders-api",
+      "target": "db:redis"
+    },
+    "service:orders-api|reads_from|db:prisma:customer": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:orders-api|reads_from|db:prisma:customer",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 26,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 26,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "data/prisma-read",
+      "source": "service:orders-api",
+      "target": "db:prisma:customer"
+    },
+    "service:orders-api|reads_from|db:prisma:order": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "service:orders-api|reads_from|db:prisma:order",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 10,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 18,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 10,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 22,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "data/prisma-read",
+      "source": "service:orders-api",
+      "target": "db:prisma:order"
+    },
+    "service:orders-api|uses|telemetry:sentry": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:orders-api|uses|telemetry:sentry",
+      "kind": "uses",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 2,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "cloud-telemetry/sentry-import",
+      "source": "service:orders-api",
+      "target": "telemetry:sentry"
+    },
+    "service:orders-api|writes_to|db:prisma:order": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:orders-api|writes_to|db:prisma:order",
+      "kind": "writes_to",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 23,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 31,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "data/prisma-write",
+      "source": "service:orders-api",
+      "target": "db:prisma:order"
+    },
+    "service:orders-api|writes_to|db:prisma:orderitem": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:orders-api|writes_to|db:prisma:orderitem",
+      "kind": "writes_to",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 32,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "rule": "data/prisma-write",
+      "source": "service:orders-api",
+      "target": "db:prisma:orderitem"
+    },
+    "service:web|http_call|graphql:Query.product": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:web|http_call|graphql:Query.product",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/web/src/queries.ts",
+          "line": 4,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "source": "service:web",
+      "target": "graphql:Query.product"
+    }
+  },
+  "incomingById": {
+    "cloud:s3:acme-invoices": [
+      "service:files-svc|writes_to|cloud:s3:acme-invoices"
+    ],
+    "cloud:s3:acme-reports-prod": [
+      "service:files-svc|writes_to|cloud:s3:acme-reports-prod"
+    ],
+    "cloud:s3:acme-uploads-dev": [
+      "service:files-svc|reads_from|cloud:s3:acme-uploads-dev"
+    ],
+    "cloud:secretsmanager:prod/files-svc/signing-key": [
+      "service:files-svc|uses|cloud:secretsmanager:prod/files-svc/signing-key"
+    ],
+    "db:prisma:customer": [
+      "service:orders-api|reads_from|db:prisma:customer"
+    ],
+    "db:prisma:order": [
+      "service:orders-api|reads_from|db:prisma:order",
+      "service:orders-api|writes_to|db:prisma:order"
+    ],
+    "db:prisma:orderitem": [
+      "service:orders-api|writes_to|db:prisma:orderitem"
+    ],
+    "db:redis": [
+      "service:orders-api|queries|db:redis"
+    ],
+    "db:sql:invoices": [
+      "service:files-svc|queries|db:sql:invoices"
+    ],
+    "graphql:Mutation.updateStock": [],
+    "graphql:Query.product": [
+      "service:web|http_call|graphql:Query.product"
+    ],
+    "graphql:Query.products": [],
+    "grpc:acme.inventory.v1.InventoryService/GetStock": [],
+    "grpc:acme.inventory.v1.InventoryService/ReserveStock": [],
+    "http:ANY:<dynamic>": [
+      "service:orders-api|http_call|http:ANY:<dynamic>"
+    ],
+    "http:GET:/orders": [],
+    "http:GET:/orders/summary": [
+      "service:notifications-worker|http_call|http:GET:/orders/summary"
+    ],
+    "http:POST:/orders": [],
+    "kafka:orders.created": [
+      "service:orders-api|publishes|kafka:orders.created"
+    ],
+    "queue:bullmq:emails": [
+      "service:orders-api|publishes|queue:bullmq:emails"
+    ],
+    "saas:stripe": [
+      "service:orders-api|http_call|saas:stripe"
+    ],
+    "service:catalog-graphql": [
+      "graphql:Mutation.updateStock|http_call|service:catalog-graphql",
+      "graphql:Query.products|http_call|service:catalog-graphql",
+      "graphql:Query.product|http_call|service:catalog-graphql"
+    ],
+    "service:files-svc": [],
+    "service:inventory-svc": [
+      "grpc:acme.inventory.v1.InventoryService/GetStock|rpc_call|service:inventory-svc",
+      "grpc:acme.inventory.v1.InventoryService/ReserveStock|rpc_call|service:inventory-svc"
+    ],
+    "service:notifications-worker": [
+      "kafka:orders.created|consumes|service:notifications-worker",
+      "queue:bullmq:emails|consumes|service:notifications-worker"
+    ],
+    "service:orders-api": [
+      "http:GET:/orders/summary|http_call|service:orders-api",
+      "http:GET:/orders|http_call|service:orders-api",
+      "http:POST:/orders|http_call|service:orders-api"
+    ],
+    "service:web": [],
+    "telemetry:datadog": [
+      "service:files-svc|uses|telemetry:datadog"
+    ],
+    "telemetry:sentry": [
+      "service:notifications-worker|uses|telemetry:sentry",
+      "service:orders-api|uses|telemetry:sentry"
+    ]
+  },
+  "meta": {
+    "contentDigest": "af23bc788c714e0ee8fd11c4e2927479c49b0191c9f18e3f59e672c00228ae3f",
+    "coverage": {
+      "filesScanned": 10,
+      "unresolvedCount": 1
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "cloud:s3:acme-invoices": {
+      "confidence": "exact",
+      "id": "cloud:s3:acme-invoices",
+      "kind": "cloud_resource",
+      "label": "S3 acme-invoices",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 7,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "cloud-telemetry/aws-s3-write"
+      },
+      "service": "s3"
+    },
+    "cloud:s3:acme-reports-prod": {
+      "confidence": "exact",
+      "id": "cloud:s3:acme-reports-prod",
+      "kind": "cloud_resource",
+      "label": "S3 acme-reports-prod",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 17,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "cloud-telemetry/aws-s3-write"
+      },
+      "service": "s3"
+    },
+    "cloud:s3:acme-uploads-dev": {
+      "confidence": "inferred",
+      "id": "cloud:s3:acme-uploads-dev",
+      "kind": "cloud_resource",
+      "label": "S3 acme-uploads-dev",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 10,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 12,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "cloud-telemetry/aws-s3-read"
+      },
+      "service": "s3"
+    },
+    "cloud:secretsmanager:prod/files-svc/signing-key": {
+      "confidence": "exact",
+      "id": "cloud:secretsmanager:prod/files-svc/signing-key",
+      "kind": "cloud_resource",
+      "label": "Secret prod/files-svc/signing-key",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 21,
+          "file": "packages/files-svc/src/secrets.ts",
+          "line": 7,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "cloud-telemetry/aws-secretsmanager-get"
+      },
+      "service": "secretsmanager"
+    },
+    "db:prisma:customer": {
+      "confidence": "exact",
+      "id": "db:prisma:customer",
+      "kind": "table",
+      "label": "Customer",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/prisma/schema.prisma",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 26,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 26,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "data/prisma-read"
+      },
+      "service": "orders-api"
+    },
+    "db:prisma:order": {
+      "confidence": "exact",
+      "id": "db:prisma:order",
+      "kind": "table",
+      "label": "Order",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/prisma/schema.prisma",
+          "line": 16,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 10,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 18,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 10,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 22,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 23,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 31,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "data/prisma-read"
+      },
+      "service": "orders-api"
+    },
+    "db:prisma:orderitem": {
+      "confidence": "exact",
+      "id": "db:prisma:orderitem",
+      "kind": "table",
+      "label": "OrderItem",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/prisma/schema.prisma",
+          "line": 25,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 32,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "data/prisma-write"
+      },
+      "service": "orders-api"
+    },
+    "db:redis": {
+      "confidence": "exact",
+      "id": "db:redis",
+      "kind": "datastore",
+      "label": "Redis",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 21,
+          "file": "packages/orders-api/src/cache.ts",
+          "line": 6,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/cache.ts",
+          "line": 9,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "data/ioredis-command"
+      },
+      "service": "redis"
+    },
+    "db:sql:invoices": {
+      "confidence": "exact",
+      "id": "db:sql:invoices",
+      "kind": "table",
+      "label": "invoices",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/files-svc/migrations/001_create_invoices.sql",
+          "line": 1,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 26,
+          "file": "packages/files-svc/src/invoices-repo.ts",
+          "line": 6,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/invoices-repo.ts",
+          "line": 11,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "data/pg-query"
+      },
+      "service": "files-svc"
+    },
+    "graphql:Mutation.updateStock": {
+      "confidence": "exact",
+      "id": "graphql:Mutation.updateStock",
+      "kind": "graphql_op",
+      "label": "Mutation.updateStock",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 14,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "catalog-graphql"
+    },
+    "graphql:Query.product": {
+      "confidence": "exact",
+      "id": "graphql:Query.product",
+      "kind": "graphql_op",
+      "label": "Query.product",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 9,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "catalog-graphql"
+    },
+    "graphql:Query.products": {
+      "confidence": "exact",
+      "id": "graphql:Query.products",
+      "kind": "graphql_op",
+      "label": "Query.products",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "catalog-graphql"
+    },
+    "grpc:acme.inventory.v1.InventoryService/GetStock": {
+      "confidence": "exact",
+      "id": "grpc:acme.inventory.v1.InventoryService/GetStock",
+      "kind": "rpc",
+      "label": "acme.inventory.v1.InventoryService/GetStock",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "packages/inventory-svc/proto/inventory.proto",
+          "line": 24,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "inventory-svc"
+    },
+    "grpc:acme.inventory.v1.InventoryService/ReserveStock": {
+      "confidence": "exact",
+      "id": "grpc:acme.inventory.v1.InventoryService/ReserveStock",
+      "kind": "rpc",
+      "label": "acme.inventory.v1.InventoryService/ReserveStock",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "packages/inventory-svc/proto/inventory.proto",
+          "line": 25,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "inventory-svc"
+    },
+    "http:ANY:<dynamic>": {
+      "confidence": "dynamic",
+      "id": "http:ANY:<dynamic>",
+      "kind": "route",
+      "label": "<dynamic>",
+      "layer": "domain",
+      "locations": [],
+      "service": "unknown"
+    },
+    "http:GET:/orders": {
+      "confidence": "exact",
+      "id": "http:GET:/orders",
+      "kind": "route",
+      "label": "GET /orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "orders-api"
+    },
+    "http:GET:/orders/summary": {
+      "confidence": "exact",
+      "id": "http:GET:/orders/summary",
+      "kind": "route",
+      "label": "GET /orders/summary",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 14,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "orders-api"
+    },
+    "http:POST:/orders": {
+      "confidence": "exact",
+      "id": "http:POST:/orders",
+      "kind": "route",
+      "label": "POST /orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 18,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "orders-api"
+    },
+    "kafka:orders.created": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/orders-api/asyncapi.yaml",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "kafka"
+    },
+    "queue:bullmq:emails": {
+      "confidence": "exact",
+      "id": "queue:bullmq:emails",
+      "kind": "queue",
+      "label": "BullMQ emails",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 28,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 20,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 8,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 34,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "messaging/bullmq-worker-new"
+      },
+      "service": "bullmq"
+    },
+    "saas:stripe": {
+      "confidence": "exact",
+      "id": "saas:stripe",
+      "kind": "external_api",
+      "label": "Stripe API",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 29,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "saas/stripe-api"
+      },
+      "service": "stripe"
+    },
+    "service:catalog-graphql": {
+      "confidence": "exact",
+      "id": "service:catalog-graphql",
+      "kind": "service",
+      "label": "catalog-graphql",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 9,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 3,
+          "file": "packages/catalog-graphql/schema.graphql",
+          "line": 14,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "catalog-graphql"
+    },
+    "service:files-svc": {
+      "confidence": "exact",
+      "id": "service:files-svc",
+      "kind": "service",
+      "label": "files-svc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 26,
+          "file": "packages/files-svc/src/invoices-repo.ts",
+          "line": 6,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/invoices-repo.ts",
+          "line": 11,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 21,
+          "file": "packages/files-svc/src/secrets.ts",
+          "line": 7,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 7,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 10,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 12,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/files-svc/src/storage.ts",
+          "line": 17,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/files-svc/src/tracing.ts",
+          "line": 1,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "files-svc"
+    },
+    "service:inventory-svc": {
+      "confidence": "exact",
+      "id": "service:inventory-svc",
+      "kind": "service",
+      "label": "inventory-svc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "packages/inventory-svc/proto/inventory.proto",
+          "line": 24,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 7,
+          "file": "packages/inventory-svc/proto/inventory.proto",
+          "line": 25,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "inventory-svc"
+    },
+    "service:notifications-worker": {
+      "confidence": "exact",
+      "id": "service:notifications-worker",
+      "kind": "service",
+      "label": "notifications-worker",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 3,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 28,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 22,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 25,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 26,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "notifications-worker"
+    },
+    "service:orders-api": {
+      "confidence": "exact",
+      "id": "service:orders-api",
+      "kind": "service",
+      "label": "orders-api",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "packages/orders-api/asyncapi.yaml",
+          "line": 12,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 21,
+          "file": "packages/orders-api/src/cache.ts",
+          "line": 6,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/cache.ts",
+          "line": 9,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 20,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 8,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 10,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 18,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 10,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 22,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 26,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 26,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 29,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 23,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 31,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 32,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 34,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/orders.ts",
+          "line": 35,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 2,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 10,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 14,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 18,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/orders-api/src/webhooks.ts",
+          "line": 4,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "orders-api"
+    },
+    "service:web": {
+      "confidence": "exact",
+      "id": "service:web",
+      "kind": "service",
+      "label": "web",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/web/src/queries.ts",
+          "line": 4,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "service": "web"
+    },
+    "telemetry:datadog": {
+      "confidence": "exact",
+      "id": "telemetry:datadog",
+      "kind": "telemetry",
+      "label": "Datadog",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/files-svc/src/tracing.ts",
+          "line": 1,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "cloud-telemetry/datadog-import"
+      },
+      "service": "datadog"
+    },
+    "telemetry:sentry": {
+      "confidence": "exact",
+      "id": "telemetry:sentry",
+      "kind": "telemetry",
+      "label": "Sentry",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/notifications-worker/src/worker.ts",
+          "line": 3,
+          "repo": "multi-tech-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/orders-api/src/server.ts",
+          "line": 2,
+          "repo": "multi-tech-monorepo"
+        }
+      ],
+      "meta": {
+        "rule": "cloud-telemetry/sentry-import"
+      },
+      "service": "sentry"
+    }
+  },
+  "outgoingById": {
+    "cloud:s3:acme-invoices": [],
+    "cloud:s3:acme-reports-prod": [],
+    "cloud:s3:acme-uploads-dev": [],
+    "cloud:secretsmanager:prod/files-svc/signing-key": [],
+    "db:prisma:customer": [],
+    "db:prisma:order": [],
+    "db:prisma:orderitem": [],
+    "db:redis": [],
+    "db:sql:invoices": [],
+    "graphql:Mutation.updateStock": [
+      "graphql:Mutation.updateStock|http_call|service:catalog-graphql"
+    ],
+    "graphql:Query.product": [
+      "graphql:Query.product|http_call|service:catalog-graphql"
+    ],
+    "graphql:Query.products": [
+      "graphql:Query.products|http_call|service:catalog-graphql"
+    ],
+    "grpc:acme.inventory.v1.InventoryService/GetStock": [
+      "grpc:acme.inventory.v1.InventoryService/GetStock|rpc_call|service:inventory-svc"
+    ],
+    "grpc:acme.inventory.v1.InventoryService/ReserveStock": [
+      "grpc:acme.inventory.v1.InventoryService/ReserveStock|rpc_call|service:inventory-svc"
+    ],
+    "http:ANY:<dynamic>": [],
+    "http:GET:/orders": [
+      "http:GET:/orders|http_call|service:orders-api"
+    ],
+    "http:GET:/orders/summary": [
+      "http:GET:/orders/summary|http_call|service:orders-api"
+    ],
+    "http:POST:/orders": [
+      "http:POST:/orders|http_call|service:orders-api"
+    ],
+    "kafka:orders.created": [
+      "kafka:orders.created|consumes|service:notifications-worker"
+    ],
+    "queue:bullmq:emails": [
+      "queue:bullmq:emails|consumes|service:notifications-worker"
+    ],
+    "saas:stripe": [],
+    "service:catalog-graphql": [],
+    "service:files-svc": [
+      "service:files-svc|queries|db:sql:invoices",
+      "service:files-svc|reads_from|cloud:s3:acme-uploads-dev",
+      "service:files-svc|uses|cloud:secretsmanager:prod/files-svc/signing-key",
+      "service:files-svc|uses|telemetry:datadog",
+      "service:files-svc|writes_to|cloud:s3:acme-invoices",
+      "service:files-svc|writes_to|cloud:s3:acme-reports-prod"
+    ],
+    "service:inventory-svc": [],
+    "service:notifications-worker": [
+      "service:notifications-worker|http_call|http:GET:/orders/summary",
+      "service:notifications-worker|uses|telemetry:sentry"
+    ],
+    "service:orders-api": [
+      "service:orders-api|http_call|http:ANY:<dynamic>",
+      "service:orders-api|http_call|saas:stripe",
+      "service:orders-api|publishes|kafka:orders.created",
+      "service:orders-api|publishes|queue:bullmq:emails",
+      "service:orders-api|queries|db:redis",
+      "service:orders-api|reads_from|db:prisma:customer",
+      "service:orders-api|reads_from|db:prisma:order",
+      "service:orders-api|uses|telemetry:sentry",
+      "service:orders-api|writes_to|db:prisma:order",
+      "service:orders-api|writes_to|db:prisma:orderitem"
+    ],
+    "service:web": [
+      "service:web|http_call|graphql:Query.product"
+    ],
+    "telemetry:datadog": [],
+    "telemetry:sentry": []
+  }
+}

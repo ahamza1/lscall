@@ -1,0 +1,287 @@
+{
+  "schema": "lscall.endpoints/1",
+  "graph": {
+    "contentDigest": "8cc7e9b0c99fe7345351c40851776f778fbea04f84e152a4966d8db7a9a24579",
+    "toolVersion": "0.1.0",
+    "schemaVersion": 2
+  },
+  "filters": {
+    "orphans": false,
+    "unowned": false,
+    "hiddenLayers": [
+      "telemetry"
+    ]
+  },
+  "total": 11,
+  "counts": {
+    "http": 7,
+    "grpc": 1,
+    "graphql": 0,
+    "topic": 3
+  },
+  "rows": [
+    {
+      "id": "http:GET:/api/ledger/{id}",
+      "type": "http",
+      "label": "GET /api/ledger/{id}",
+      "owner": "dotnet-ledger",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [
+        "uncalled"
+      ],
+      "evidence": [
+        {
+          "repo": "dotnet-ledger",
+          "file": "Controllers/LedgerController.cs",
+          "line": 18
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": []
+    },
+    {
+      "id": "http:GET:/billing/charges/{id}",
+      "type": "http",
+      "label": "GET /billing/charges/{id}",
+      "owner": "go-billing",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [
+        "uncalled"
+      ],
+      "evidence": [
+        {
+          "repo": "go-billing",
+          "file": "main.go",
+          "line": 34
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": []
+    },
+    {
+      "id": "http:GET:/orders/{id}",
+      "type": "http",
+      "label": "GET /orders/{id}",
+      "owner": "py-orders",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 34
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": [
+        "java-notify",
+        "ts-web"
+      ]
+    },
+    {
+      "id": "http:POST:/billing/charges",
+      "type": "http",
+      "label": "POST /billing/charges",
+      "owner": "go-billing",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "go-billing",
+          "file": "main.go",
+          "line": 33
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": [
+        "py-orders"
+      ]
+    },
+    {
+      "id": "http:POST:/ledger/entries",
+      "type": "http",
+      "label": "POST /ledger/entries",
+      "owner": "dotnet-ledger",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [
+        "uncalled"
+      ],
+      "evidence": [
+        {
+          "repo": "dotnet-ledger",
+          "file": "Program.cs",
+          "line": 18
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": []
+    },
+    {
+      "id": "http:POST:/notifications",
+      "type": "http",
+      "label": "POST /notifications",
+      "owner": "java-notify",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "java-notify",
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 17
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": [
+        "dotnet-ledger"
+      ]
+    },
+    {
+      "id": "http:POST:/orders",
+      "type": "http",
+      "label": "POST /orders",
+      "owner": "py-orders",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 20
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": [
+        "ts-web"
+      ]
+    },
+    {
+      "id": "grpc:billing.Billing/Charge",
+      "type": "grpc",
+      "label": "Charge",
+      "owner": "go-billing",
+      "layer": "domain",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "go-billing",
+          "file": "main.go",
+          "line": 44
+        },
+        {
+          "repo": "go-billing",
+          "file": "proto/billing.proto",
+          "line": 8
+        }
+      ],
+      "evidenceMore": 0,
+      "callers": [
+        "java-notify"
+      ]
+    },
+    {
+      "id": "kafka:orders.created",
+      "type": "topic",
+      "label": "orders.created",
+      "owner": null,
+      "layer": "messaging",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "py-orders",
+          "file": "app/events.py",
+          "line": 13
+        },
+        {
+          "repo": "go-billing",
+          "file": "internal/events/events.go",
+          "line": 19
+        },
+        {
+          "repo": "java-notify",
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 18
+        }
+      ],
+      "evidenceMore": 0,
+      "producers": [
+        "py-orders"
+      ],
+      "consumers": [
+        "go-billing",
+        "java-notify"
+      ]
+    },
+    {
+      "id": "kafka:payments.settled",
+      "type": "topic",
+      "label": "payments.settled",
+      "owner": null,
+      "layer": "messaging",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "dotnet-ledger",
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 26
+        },
+        {
+          "repo": "go-billing",
+          "file": "internal/events/events.go",
+          "line": 44
+        },
+        {
+          "repo": "java-notify",
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 9
+        }
+      ],
+      "evidenceMore": 0,
+      "producers": [
+        "go-billing"
+      ],
+      "consumers": [
+        "dotnet-ledger",
+        "java-notify"
+      ]
+    },
+    {
+      "id": "queue:celery:send_receipt",
+      "type": "topic",
+      "label": "send_receipt",
+      "owner": null,
+      "layer": "messaging",
+      "confidence": "exact",
+      "flags": [],
+      "evidence": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 30
+        },
+        {
+          "repo": "py-orders",
+          "file": "app/tasks.py",
+          "line": 8
+        }
+      ],
+      "evidenceMore": 0,
+      "producers": [
+        "py-orders"
+      ],
+      "consumers": [
+        "py-orders"
+      ]
+    }
+  ],
+  "truncated": 0
+}

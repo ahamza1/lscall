@@ -1,0 +1,430 @@
+# Built-in rule pack: Cloud resources & Telemetry.
+#
+# Canonical ids (src/core/canonical.ts):
+#   cloud:<service>[:<name>]          layer cloud      e.g. cloud:s3:invoices, cloud:s3 (bucket unknown)
+#   cloud:secretsmanager[:<name>]     layer telemetry  (secrets are infrastructure noise by default)
+#   cloud:secretmanager[:<name>]      layer telemetry  (GCP Secret Manager)
+#   cloud:keyvault[:<name>]           layer telemetry  (Azure Key Vault)
+#   telemetry:<vendor>                layer telemetry
+#
+# Cloud *messaging* (SQS, SNS, Pub/Sub, Service Bus) lives in messaging.yaml; DynamoDB in data.yaml;
+# Cognito in saas.yaml.
+#
+# Bucket/secret names are NOT lower-cased (cloudId keeps the name as written).
+pack: cloud-telemetry
+version: "1.0.0"
+description: AWS S3 / Lambda / Secrets Manager, Supabase Storage / Functions, GCP Storage / Secret Manager, Azure Blob / Key Vault, Sentry, Datadog, OpenTelemetry.
+rules:
+  # ================================================================== AWS S3 (SDK v3)
+  - id: aws-s3-write
+    description: "S3Client.send(new PutObjectCommand|CopyObjectCommand|DeleteObject(s)Command|multipart...({ Bucket }))"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-s3"
+      constructor: S3Client
+      callPattern: send
+      argNew:
+        index: 0
+        name:
+          - PutObjectCommand
+          - CopyObjectCommand
+          - DeleteObjectCommand
+          - DeleteObjectsCommand
+          - CreateMultipartUploadCommand
+          - UploadPartCommand
+          - CompleteMultipartUploadCommand
+          - PutObjectTaggingCommand
+    capture:
+      bucket: "arg0.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-read
+    description: "S3Client.send(new GetObjectCommand|HeadObjectCommand|ListObjects(V2)Command|HeadBucketCommand({ Bucket }))"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-s3"
+      constructor: S3Client
+      callPattern: send
+      argNew:
+        index: 0
+        name:
+          - GetObjectCommand
+          - HeadObjectCommand
+          - ListObjectsV2Command
+          - ListObjectsCommand
+          - HeadBucketCommand
+          - GetObjectTaggingCommand
+    capture:
+      bucket: "arg0.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  # Aggregated client: const s3 = new S3({}); await s3.putObject({ Bucket, Key, Body })
+  - id: aws-s3-aggregated-write
+    description: "Aggregated S3 client methods that write: s3.putObject / copyObject / deleteObject(s)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-s3"
+      constructor: S3
+      callPattern: "putObject|copyObject|deleteObject|deleteObjects|createMultipartUpload|uploadPart|completeMultipartUpload"
+    capture:
+      bucket: "arg0.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-aggregated-read
+    description: "Aggregated S3 client methods that read: s3.getObject / headObject / listObjectsV2"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-s3"
+      constructor: S3
+      callPattern: "getObject|headObject|listObjects|listObjectsV2|headBucket"
+    capture:
+      bucket: "arg0.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  # getSignedUrl(s3, new GetObjectCommand({ Bucket, Key }))  — presigned URLs grant access to the bucket.
+  - id: aws-s3-presign-read
+    description: "Presigned GET URL: getSignedUrl(client, new GetObjectCommand({ Bucket }))"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/s3-request-presigner"
+      callPattern: "**"
+      argNew: { index: 1, name: [GetObjectCommand, HeadObjectCommand] }
+    capture:
+      bucket: "arg1.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-presign-write
+    description: "Presigned PUT URL: getSignedUrl(client, new PutObjectCommand({ Bucket }))"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/s3-request-presigner"
+      callPattern: "**"
+      argNew: { index: 1, name: [PutObjectCommand, UploadPartCommand] }
+    capture:
+      bucket: "arg1.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  # new Upload({ client, params: { Bucket, Key, Body } }) from @aws-sdk/lib-storage
+  - id: aws-s3-lib-storage-upload
+    description: "Managed multipart upload: new Upload({ params: { Bucket } })"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "@aws-sdk/lib-storage"
+      constructor: Upload
+    capture:
+      bucket: "arg0.params.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  # ================================================================== AWS Lambda (invoke)
+  # FunctionName is kept as written (name, partial or full ARN) like S3 bucket names; absent -> cloud:lambda.
+  # Lambda Invoke is a synchronous/async request to the function's API -> http_call.
+  - id: aws-lambda-invoke
+    description: "LambdaClient.send(new InvokeCommand|InvokeWithResponseStreamCommand({ FunctionName })) -> cloud:lambda:<FunctionName>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-lambda"
+      constructor: LambdaClient
+      callPattern: send
+      argNew: { index: 0, name: [InvokeCommand, InvokeWithResponseStreamCommand, InvokeAsyncCommand] }
+    capture:
+      fn: "arg0.FunctionName"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      fallbackIdTemplate: "cloud:lambda"
+      label: "Lambda {fn}"
+
+  # Aggregated client: const lambda = new Lambda({}); await lambda.invoke({ FunctionName })
+  - id: aws-lambda-invoke-aggregated
+    description: "Aggregated Lambda client: lambda.invoke / invokeWithResponseStream / invokeAsync({ FunctionName })"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-lambda"
+      constructor: Lambda
+      callPattern: "invoke|invokeWithResponseStream|invokeAsync"
+    capture:
+      fn: "arg0.FunctionName"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      fallbackIdTemplate: "cloud:lambda"
+      label: "Lambda {fn}"
+
+  # ================================================================== AWS Secrets Manager
+  - id: aws-secretsmanager-get
+    description: "SecretsManagerClient.send(new GetSecretValueCommand({ SecretId })) -> cloud:secretsmanager:<SecretId>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-secrets-manager"
+      constructor: SecretsManagerClient
+      callPattern: send
+      argNew:
+        index: 0
+        name: [GetSecretValueCommand, DescribeSecretCommand, PutSecretValueCommand, UpdateSecretCommand, RotateSecretCommand]
+    capture:
+      secret: "arg0.SecretId"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  - id: aws-secretsmanager-create
+    description: "SecretsManagerClient.send(new CreateSecretCommand({ Name }))"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-secrets-manager"
+      constructor: SecretsManagerClient
+      callPattern: send
+      argNew: { index: 0, name: CreateSecretCommand }
+    capture:
+      secret: "arg0.Name"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  # ================================================================== GCP
+  # storage.bucket("name") — the bucket() call carries the name; subsequent file().save()/download()
+  # calls cannot be tied back to it (captures only read the matched call), so the edge is `uses`.
+  - id: gcp-storage-bucket
+    description: "@google-cloud/storage: storage.bucket(\"name\") -> cloud:gcs:<name>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "@google-cloud/storage"
+      constructor: Storage
+      callPattern: "bucket"
+    capture:
+      bucket: "arg0"
+    target:
+      idTemplate: "cloud:gcs:{bucket}"
+      label: "GCS {bucket}"
+
+  # Secret Manager resource names are full paths (projects/p/secrets/s/versions/v). `lastSegment` would
+  # yield the version ("latest"), so the full resource name is kept as the id.
+  - id: gcp-secretmanager-access
+    description: "@google-cloud/secret-manager: client.accessSecretVersion({ name }) / getSecret({ name })"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "@google-cloud/secret-manager"
+      constructor: SecretManagerServiceClient
+      callPattern: "accessSecretVersion|getSecret|getSecretVersion|addSecretVersion"
+    capture:
+      secret: "arg0.name"
+    target:
+      idTemplate: "cloud:secretmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretmanager"
+      label: "GCP secret {secret}"
+
+  # ================================================================== Azure
+  # BlobServiceClient.fromConnectionString(cs) (factory binding) .getContainerClient("invoices")
+  - id: azure-blob-container
+    description: "@azure/storage-blob: serviceClient.getContainerClient(\"name\") -> cloud:azureblob:<name>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "@azure/storage-blob"
+      callPattern: "getContainerClient"
+    capture:
+      container: "arg0"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-keyvault-secret
+    description: "@azure/keyvault-secrets: new SecretClient(url, cred).getSecret(\"name\") -> cloud:keyvault:<name>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "@azure/keyvault-secrets"
+      constructor: SecretClient
+      callPattern: "getSecret|setSecret|beginDeleteSecret|updateSecretProperties"
+    capture:
+      secret: "arg0"
+    target:
+      idTemplate: "cloud:keyvault:{secret}"
+      fallbackIdTemplate: "cloud:keyvault"
+      label: "Key Vault secret {secret}"
+
+  # ================================================================== Supabase (storage / edge functions)
+  # const supabase = createClient(url, key) (factory binding). Tables (.from("t")) live in data.yaml and
+  # auth in saas.yaml. storage.from("bucket") carries the bucket name; the chained .upload()/.download()
+  # cannot be tied back to it (captures only read the matched call), so the edge is `uses` (as GCS).
+  - id: supabase-storage-bucket
+    description: "supabase.storage.from(\"bucket\") -> cloud:supabase-storage:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: ["@supabase/supabase-js", "@supabase/ssr"]
+      constructor: [createClient, createServerClient, createBrowserClient, SupabaseClient]
+      callPattern: "storage.from"
+    capture:
+      bucket: "arg0"
+    target:
+      idTemplate: "cloud:supabase-storage:{bucket}"
+      label: "Supabase Storage {bucket}"
+
+  # Edge Functions are HTTP endpoints -> http_call.
+  - id: supabase-functions-invoke
+    description: "supabase.functions.invoke(\"name\", { body }) -> cloud:supabase-functions:<name>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["@supabase/supabase-js", "@supabase/ssr"]
+      constructor: [createClient, createServerClient, createBrowserClient, SupabaseClient]
+      callPattern: "functions.invoke"
+    capture:
+      fn: "arg0"
+    target:
+      idTemplate: "cloud:supabase-functions:{fn}"
+      label: "Supabase function {fn}"
+
+  # ================================================================== Telemetry (import-level)
+  # One edge per (file, module) import. Side-effect-only imports (`import "dd-trace/init"`) are only
+  # matched if the fact extractor records them as imports.
+  - id: sentry-import
+    description: "Any @sentry/* SDK import -> telemetry:sentry"
+    layer: telemetry
+    nodeKind: telemetry
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: "@sentry/"
+    target:
+      idTemplate: "telemetry:sentry"
+      label: "Sentry"
+
+  - id: datadog-import
+    description: "dd-trace import -> telemetry:datadog"
+    layer: telemetry
+    nodeKind: telemetry
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["dd-trace", "datadog-lambda-js", "hot-shots"]
+    target:
+      idTemplate: "telemetry:datadog"
+      label: "Datadog"
+
+  - id: opentelemetry-import
+    description: "Any @opentelemetry/* import -> telemetry:opentelemetry"
+    layer: telemetry
+    nodeKind: telemetry
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: "@opentelemetry/"
+    target:
+      idTemplate: "telemetry:opentelemetry"
+      label: "OpenTelemetry"
+
+  # ================================================================== GCP / Google AI (import-level dependencies)
+  # Static ids: project/instance/database names come from runtime config, not source.
+
+  - id: gcp-profiler-ts
+    description: "@google-cloud/profiler agent import"
+    layer: telemetry
+    nodeKind: telemetry
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["@google-cloud/profiler"]
+    target:
+      idTemplate: "telemetry:cloud-profiler"
+      label: "Cloud Profiler"
+
+  - id: gce-metadata-ts
+    description: "gcp-metadata (GCE metadata server) import"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["gcp-metadata"]
+    target:
+      idTemplate: "cloud:gce-metadata"
+      label: "GCE metadata server"
+
+  - id: gcp-vertexai-ts
+    description: "Vertex AI client import"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["@google-cloud/vertexai", "@google-cloud/aiplatform"]
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"

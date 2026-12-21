@@ -1,0 +1,1225 @@
+# Built-in rule pack: Python SDKs (Phase 3, M2). Facts come from src/extractors/languages/python.ts.
+#
+# Canonical ids (same as the TS packs, src/core/canonical.ts):
+#   cloud:s3[:<bucket>]            layer cloud      boto3 S3 client calls (Bucket kwarg; names kept as written)
+#   cloud:secretsmanager:<id>      layer telemetry  boto3 Secrets Manager
+#   queue:sqs:<name>               layer messaging  boto3 SQS (QueueUrl -> lastSegment)
+#   queue:sns:<topic>              layer messaging  boto3 SNS (TopicArn -> lastSegment)
+#   db:dynamodb:<table>            layer data       boto3 DynamoDB client (TableName kwarg)
+#   db:sql:<table>                 layer data       SQLAlchemy models / Core tables / text() SQL, psycopg2/asyncpg raw SQL
+#   db:redis                       layer data       redis-py
+#   saas:stripe, saas:openai, saas:azure-openai, saas:anthropic, saas:gemini, saas:bedrock   layer saas
+#   cloud:lambda:<fn>, cloud:azureblob:<c>, cloud:supabase-storage:<b>, cloud:supabase-functions:<n>
+#   queue:eventbridge:default, queue:kinesis:<s>, queue:firehose:<s>, queue:rabbitmq:<x>, queue:pubsub:<t>,
+#   queue:servicebus:<q>            layer messaging
+#   db:mongo:<collection>          layer data       pymongo / motor (read/write split by method)
+#   queue:redis:<channel|stream>   redis-py pub/sub + streams (semantic facts in languages/python.ts)
+#
+# Python specifics:
+# - Module prefixes are dotted (`sqlalchemy.orm`), and importPrefix "x" only matches `x` or `x/...`,
+#   so packages with sub-modules list both "x" and "x.*".
+# - Python has no `new`: every call rooted at an import binding is a *creation* (`on: new`), with
+#   ctorName = last callee segment or the imported name (`text(...)`, `sa.Table(...)`).
+# - SQLAlchemy / SQLModel / Flask-SQLAlchemy models: the extractor emits a synthetic creation
+#   (module "sqlalchemy", ctorName "__tablename__", arg0 = the value) for every class-level
+#   `__tablename__ = "..."` assignment, because the rule grammar has no assignment matcher.
+#
+# Known gaps (documented, not worked around):
+# - boto3 resource API: `s3.Bucket("b").put_object(...)` / `dynamodb.Table("t").put_item(...)`: the
+#   name lives on the intermediate call, which captures cannot reach -> cloud:s3 (S3) / no edge (DynamoDB).
+# - boto3 does not tell S3 from SQS clients at the call site by binding (client("s3") is a ctorArg the
+#   matcher cannot test); method names are service-specific enough (put_object, send_message, put_item).
+# - `session.execute(text("..."))`: the SQL is matched on the inner text() call; raw-string
+#   `execute("SELECT ...")` (SQLAlchemy 1.x) needs a fully literal SQL string.
+pack: python
+version: "1.0.0"
+description: boto3 (S3, SQS, SNS, DynamoDB, Secrets Manager, Lambda, Bedrock, EventBridge, Kinesis, Firehose), SQLAlchemy, psycopg2, asyncpg, redis-py, pymongo/motor, pika, aio-pika, Supabase, GCP Pub/Sub, Azure Service Bus/Blob/Key Vault, Stripe, OpenAI, Anthropic, Gemini for Python.
+languages: [py]
+rules:
+  # ================================================================== boto3 S3
+  - id: boto3-s3-write
+    description: "boto3.client('s3').put_object|copy_object|delete_object(s)|multipart(Bucket=...) -> cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern:
+        - "put_object|copy_object|delete_object|delete_objects|create_multipart_upload|upload_part|complete_multipart_upload|put_object_tagging|put_object_acl"
+        - "*.put_object|copy_object|delete_object|delete_objects|create_multipart_upload|upload_part|complete_multipart_upload|put_object_tagging|put_object_acl"
+    capture:
+      bucket: "kwarg:Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: boto3-s3-upload
+    description: "s3.upload_file(Filename, Bucket, Key) / upload_fileobj(Fileobj, Bucket, Key) (positional bucket)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["upload_file|upload_fileobj", "*.upload_file|upload_fileobj"]
+    capture:
+      bucket: "arg1"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      label: "S3 {bucket}"
+
+  - id: boto3-s3-upload-kw
+    description: "s3.upload_file(..., Bucket='b') (keyword bucket)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["upload_file|upload_fileobj", "*.upload_file|upload_fileobj"]
+    capture:
+      bucket: "kwarg:Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      label: "S3 {bucket}"
+
+  - id: boto3-s3-read
+    description: "s3.get_object|head_object|list_objects(_v2)|head_bucket(Bucket=...) -> cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern:
+        - "get_object|head_object|list_objects|list_objects_v2|head_bucket|get_object_tagging|generate_presigned_url"
+        - "*.get_object|head_object|list_objects|list_objects_v2|head_bucket|get_object_tagging"
+    capture:
+      bucket: "kwarg:Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: boto3-s3-download
+    description: "s3.download_file(Bucket, Key, Filename) / download_fileobj(Bucket, Key, Fileobj)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["download_file|download_fileobj", "*.download_file|download_fileobj"]
+    capture:
+      bucket: "arg0"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  # ================================================================== boto3 SQS / SNS
+  - id: boto3-sqs-send
+    description: "sqs.send_message|send_message_batch(QueueUrl=...) -> queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["send_message|send_message_batch", "*.send_message|send_message_batch"]
+    capture:
+      queue: "kwarg:QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: boto3-sqs-receive
+    description: "sqs.receive_message(QueueUrl=...) -> queue:sqs:<name> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["receive_message", "*.receive_message"]
+    capture:
+      queue: "kwarg:QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: boto3-sns-publish
+    description: "sns.publish|publish_batch(TopicArn=...) -> queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["publish|publish_batch", "*.publish|publish_batch"]
+    capture:
+      topic: "kwarg:TopicArn|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  # ================================================================== boto3 DynamoDB (client API)
+  - id: boto3-dynamodb-read
+    description: "dynamodb.get_item|query|scan|describe_table(TableName=...) -> db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["get_item|query|scan|describe_table", "*.get_item|query|scan|describe_table"]
+    capture:
+      table: "kwarg:TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: boto3-dynamodb-write
+    description: "dynamodb.put_item|update_item|delete_item(TableName=...) -> db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["put_item|update_item|delete_item", "*.put_item|update_item|delete_item"]
+    capture:
+      table: "kwarg:TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  # ================================================================== boto3 Secrets Manager
+  - id: boto3-secretsmanager-get
+    description: "secretsmanager.get_secret_value(SecretId=...) -> cloud:secretsmanager:<SecretId>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["get_secret_value", "*.get_secret_value"]
+    capture:
+      secret: "kwarg:SecretId"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  # ================================================================== SQLAlchemy
+  - id: sqlalchemy-model
+    description: "ORM model `__tablename__ = \"orders\"` (SQLAlchemy / SQLModel / Flask-SQLAlchemy) -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: sqlalchemy
+      constructor: __tablename__
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlalchemy-core-table
+    description: "Core `Table(\"orders\", metadata, ...)` -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: [sqlalchemy, "sqlalchemy.*"]
+      constructor: Table
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlalchemy-text
+    description: "text(\"SELECT ... FROM orders\") -> db:sql:orders (first table after FROM/INTO/UPDATE/JOIN)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: [sqlalchemy, "sqlalchemy.*"]
+      constructor: text
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlalchemy-raw-execute
+    description: "session/connection.execute(\"SELECT ... FROM orders\") with a literal SQL string (SQLAlchemy 1.x)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [sqlalchemy, "sqlalchemy.*"]
+      callPattern: "**.execute|exec_driver_sql"
+      argLiteral: { index: 0, pattern: "\\b(?:FROM|INTO|UPDATE|JOIN|from|into|update|join)\\s" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Django ORM
+  # Model classes come from a project-wide index (languages/python.ts): `class Order(models.Model)` and
+  # subclasses of models / abstract models. A model's name (declared here or imported from its models
+  # module) is a model-class binding (ctorName "Model", className, classProps.db_table = Meta.db_table or
+  # the `<app_label>_<model>` convention -> confidence inferred). `o = Order(...)`,
+  # `o = Order.objects.get(...)`, `qs = Order.objects.filter(...)` derive from it, so instance /
+  # queryset calls (`o.save()`, `qs.update()`) are attributed too; untracked variables are skipped.
+  - id: django-model
+    description: "class Order(models.Model) declared in this service -> db:sql:<app>_order (or Meta.db_table)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: django.db.models
+      constructor: __django_model__
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: django-orm-read
+    description: "Order.objects.filter|get|all|count|... / qs.first() / o.refresh_from_db() -> reads_from db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: django.db.models
+      constructor: Model
+      callPattern: ["*.all|filter|exclude|get|values|values_list|count|aggregate|annotate|first|last|exists|order_by|select_related|prefetch_related|in_bulk|iterator|latest|earliest|distinct|only|defer|raw|aget|afirst|alast|acount|aexists|aaggregate|ain_bulk|alatest|aearliest|refresh_from_db|arefresh_from_db", "all|filter|exclude|get|values|values_list|count|aggregate|annotate|first|last|exists|order_by|select_related|prefetch_related|in_bulk|iterator|latest|earliest|distinct|only|defer|raw|aget|afirst|alast|acount|aexists|aaggregate|ain_bulk|alatest|aearliest|refresh_from_db|arefresh_from_db"]
+    capture:
+      table: "classProp:db_table|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: django-orm-write
+    description: "Order.objects.create|update|delete|bulk_create|get_or_create|... / qs.update() / o.save() -> writes_to db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: django.db.models
+      constructor: Model
+      callPattern: ["*.create|update|delete|bulk_create|bulk_update|get_or_create|update_or_create|acreate|aupdate|adelete|abulk_create|abulk_update|aget_or_create|aupdate_or_create", "*.**.update|delete|aupdate|adelete", "save|asave|delete|adelete|update|aupdate"]
+    capture:
+      table: "classProp:db_table|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: django-migration-create-model
+    description: "migrations.CreateModel(name=\"Order\", options={\"db_table\": ...}) -> defines db:sql:<app>_order"
+    layer: data
+    nodeKind: table
+    edgeKind: defines
+    confidence: exact
+    match:
+      on: new
+      importPrefix: django.db.migrations
+      constructor: __django_create_model__
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== DB-API drivers
+  - id: psycopg-execute
+    description: "psycopg2/psycopg cursor.execute|executemany(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [psycopg2, "psycopg2.*", psycopg, "psycopg.*"]
+      callPattern: "**.execute|executemany"
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: asyncpg-query
+    description: "asyncpg conn.fetch|fetchrow|fetchval|execute|executemany(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: asyncpg
+      callPattern: "**.fetch|fetchrow|fetchval|execute|executemany"
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Redis
+  - id: redis-py-command
+    description: "redis-py: r = redis.Redis(...) / Redis.from_url(...); r.<command>(...) -> db:redis"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [redis, "redis.*"]
+      constructor: [Redis, StrictRedis, from_url, RedisCluster]
+      callPattern: "*"
+      # pub/sub + streams are queue:redis:<name> (semantic facts in languages/python.ts), not db:redis
+      notCallPattern: "publish|spublish|subscribe|psubscribe|ssubscribe|unsubscribe|punsubscribe|sunsubscribe|pubsub|get_message|listen|run_in_thread|xadd|xread|xreadgroup|xack|xgroup_create"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  # ================================================================== SaaS
+  - id: stripe-python
+    description: "stripe.PaymentIntent.create(...), stripe.Charge.create(...), StripeClient().payment_intents.create(...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: stripe
+      callPattern: ["*.*", "*.*.*"]
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe API"
+
+  # OpenAI vs Azure OpenAI share the `openai` package: client rules are scoped by constructor
+  # (OpenAI / AsyncOpenAI vs AzureOpenAI / AsyncAzureOpenAI). Module-level calls (`openai.chat.completions
+  # .create(...)`, legacy `openai.ChatCompletion.create(...)`) are calls rooted at the import, i.e.
+  # creations with ctorName = last segment -> `openai-python-module` (on: new).
+  - id: openai-python
+    description: "OpenAI Python SDK v1: OpenAI()/AsyncOpenAI() client.chat.completions.create, responses.create, ..."
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: openai
+      constructor: [OpenAI, AsyncOpenAI]
+      callPattern: &openaiCalls
+        - "chat.completions.create|stream|parse"
+        - "beta.chat.completions.create|stream|parse"
+        - "responses.create|stream|parse"
+        - "embeddings.create"
+        - "images.generate|edit|create_variation"
+        - "audio.*.create"
+        - "moderations.create"
+        - "files.create"
+        - "batches.create"
+        - "ChatCompletion|Completion|Embedding|Image|Moderation.create|acreate"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: openai-python-module
+    description: "Module-level default client: openai.chat.completions.create(...) / legacy openai.ChatCompletion.create(...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: openai
+      constructor: [create, acreate, stream, parse, generate, edit, create_variation]
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: azure-openai-python
+    description: "AzureOpenAI()/AsyncAzureOpenAI() from the openai package -> saas:azure-openai (not saas:openai)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: openai
+      constructor: [AzureOpenAI, AsyncAzureOpenAI]
+      callPattern: *openaiCalls
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  # ================================================================== GCP / Google AI (import-level dependencies)
+  # One `uses`/`queries` edge per file that imports the SDK: the target ids carry no resource name
+  # (project/instance/database come from runtime config), so they are static ids.
+
+  - id: gcp-spanner-py
+    description: "Cloud Spanner client import (py)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["google.cloud.spanner", "google.cloud.spanner_v1", "google.cloud.spanner_admin_database_v1", "langchain_google_spanner"]
+    target:
+      idTemplate: "db:spanner"
+      label: "Cloud Spanner"
+
+  - id: gcp-alloydb-py
+    description: "AlloyDB connector / LangChain AlloyDB import (py)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["google.cloud.alloydb", "google.cloud.alloydb.*", "google.cloud.alloydb_v1", "langchain_google_alloydb_pg"]
+    target:
+      idTemplate: "db:alloydb"
+      label: "AlloyDB"
+
+  - id: gcp-bigquery-py
+    description: "BigQuery client import (py)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["google.cloud.bigquery", "google.cloud.bigquery.*"]
+    target:
+      idTemplate: "db:bigquery"
+      label: "BigQuery"
+
+  - id: gcp-bigtable-py
+    description: "Cloud Bigtable client import (py)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["google.cloud.bigtable", "google.cloud.bigtable.*"]
+    target:
+      idTemplate: "db:bigtable"
+      label: "Cloud Bigtable"
+
+  - id: gcp-secretmanager-py
+    description: "GCP Secret Manager client import (py)"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["google.cloud.secretmanager", "google.cloud.secretmanager.*", "google.cloud.secretmanager_v1", "google.cloud.secretmanager_v1.*"]
+    target:
+      idTemplate: "cloud:secretmanager"
+      label: "GCP Secret Manager"
+
+  - id: gcp-profiler-py
+    description: "Cloud Profiler agent import (py)"
+    layer: telemetry
+    nodeKind: telemetry
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["googlecloudprofiler"]
+    target:
+      idTemplate: "telemetry:cloud-profiler"
+      label: "Cloud Profiler"
+
+  - id: gce-metadata-py
+    description: "GCE metadata server client import (py)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["google.auth.compute_engine", "google.auth.compute_engine.*"]
+    target:
+      idTemplate: "cloud:gce-metadata"
+      label: "GCE metadata server"
+
+  # google-genai / google-generativeai are matched at call level (gemini-genai-py / gemini-generativeai-py
+  # below); only the LangChain wrapper stays import-level.
+  - id: gemini-py
+    description: "LangChain Gemini import (py)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["langchain_google_genai"]
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  - id: gcp-vertexai-py
+    description: "Vertex AI client import (py)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["vertexai", "vertexai.*", "google.cloud.aiplatform", "google.cloud.aiplatform.*", "langchain_google_vertexai"]
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
+
+  # ================================================================== LLM providers (call level)
+  - id: anthropic-python
+    description: "Anthropic()/AsyncAnthropic(): client.messages.create|stream|count_tokens, batches, beta.messages.* -> saas:anthropic"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: anthropic
+      constructor: [Anthropic, AsyncAnthropic]
+      callPattern: &anthropicCalls
+        - "messages.create|stream|count_tokens"
+        - "messages.batches.create"
+        - "beta.messages.create|stream|count_tokens"
+        - "beta.messages.batches.create"
+        - "completions.create"
+    target:
+      idTemplate: "saas:anthropic"
+      label: "Anthropic API"
+
+  - id: anthropic-bedrock-python
+    description: "AnthropicBedrock()/AsyncAnthropicBedrock() from the anthropic package -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: anthropic
+      constructor: [AnthropicBedrock, AsyncAnthropicBedrock]
+      callPattern: *anthropicCalls
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # `from google import genai` binds module "google" (importedName genai), so "google" is listed; the
+  # Client constructor + models.* path keep it specific.
+  - id: gemini-genai-py
+    description: "google-genai: genai.Client().models.generate_content(...) (incl. client.aio.*, chats.create) -> saas:gemini"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [google, google.genai, "google.genai.*"]
+      constructor: Client
+      callPattern:
+        - "models.generate_content|generate_content_stream|embed_content|count_tokens|generate_images|generate_videos"
+        - "aio.models.generate_content|generate_content_stream|embed_content|count_tokens|generate_images|generate_videos"
+        - "chats.create"
+        - "aio.chats.create"
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  - id: gemini-generativeai-py
+    description: "legacy google-generativeai: genai.GenerativeModel(\"m\").generate_content(...) -> saas:gemini"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [google, google.generativeai, "google.generativeai.*"]
+      constructor: GenerativeModel
+      callPattern: "generate_content|generate_content_async|count_tokens|start_chat"
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  # boto3.client("bedrock-runtime"): the service name is a ctorArg the matcher cannot test; the method
+  # names are Bedrock-Runtime specific.
+  - id: boto3-bedrock-runtime
+    description: "bedrock-runtime invoke_model|invoke_model_with_response_stream|converse|converse_stream -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern:
+        - "invoke_model|invoke_model_with_response_stream|converse|converse_stream"
+        - "*.invoke_model|invoke_model_with_response_stream|converse|converse_stream"
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # ================================================================== boto3 Lambda / EventBridge / Kinesis / Firehose
+  # `invoke` is a generic name: the rule only fires with a FunctionName kwarg (no fallback id).
+  - id: boto3-lambda-invoke
+    description: "lambda.invoke|invoke_async|invoke_with_response_stream(FunctionName=...) -> cloud:lambda:<FunctionName>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["invoke|invoke_async|invoke_with_response_stream", "*.invoke|invoke_async|invoke_with_response_stream"]
+    capture:
+      fn: "kwarg:FunctionName"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      label: "Lambda {fn}"
+
+  # The bus name sits inside the Entries list (Entries[i]["EventBusName"]); captures cannot index lists
+  # -> default bus, inferred (as the TS rule).
+  - id: boto3-eventbridge-put-events
+    description: "events.put_events(Entries=[...]) -> queue:eventbridge:default"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: inferred
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["put_events", "*.put_events"]
+    target:
+      idTemplate: "queue:eventbridge:default"
+      label: "EventBridge default"
+
+  # put_record is shared by Kinesis and Firehose: the stream kwarg tells them apart (no kwarg -> no edge).
+  - id: boto3-kinesis-put
+    description: "kinesis.put_record|put_records(StreamName=... | StreamARN=...) -> queue:kinesis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["put_record|put_records", "*.put_record|put_records"]
+    capture:
+      stream: "kwarg:StreamName"
+      streamArn: "kwarg:StreamARN|lastSegment"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      fallbackIdTemplate: "queue:kinesis:{streamArn}"
+      label: "Kinesis {stream}"
+
+  - id: boto3-firehose-put
+    description: "firehose.put_record|put_record_batch(DeliveryStreamName=...) -> queue:firehose:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: [boto3, aioboto3]
+      callPattern: ["put_record|put_record_batch", "*.put_record|put_record_batch"]
+    capture:
+      stream: "kwarg:DeliveryStreamName"
+    target:
+      idTemplate: "queue:firehose:{stream}"
+      label: "Firehose {stream}"
+
+  # ================================================================== RabbitMQ (pika / aio-pika)
+  # Same ids as amqplib (rules/messaging.yaml): named exchange -> queue:rabbitmq:<exchange>; default
+  # exchange "" -> queue:rabbitmq:<routing_key>; consume -> queue:rabbitmq:<queue>.
+  # An empty-string capture is *absent*, so `exchange=""` falls back to the routing key.
+  - id: pika-basic-publish
+    description: "channel.basic_publish(exchange=\"x\", routing_key=\"k\", body=...) -> queue:rabbitmq:<x> (\"\" -> <k>)"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: pika
+      callPattern: "**.basic_publish"
+    capture:
+      exchange: "kwarg:exchange"
+      routingKey: "kwarg:routing_key"
+    target:
+      idTemplate: "queue:rabbitmq:{exchange}"
+      fallbackIdTemplate: "queue:rabbitmq:{routingKey}"
+      label: "RabbitMQ {exchange}"
+
+  - id: pika-basic-publish-positional
+    description: "channel.basic_publish(\"x\", \"k\", body) (positional exchange / routing key)"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: pika
+      callPattern: "**.basic_publish"
+    capture:
+      exchange: "arg0"
+      routingKey: "arg1"
+    target:
+      idTemplate: "queue:rabbitmq:{exchange}"
+      fallbackIdTemplate: "queue:rabbitmq:{routingKey}"
+      label: "RabbitMQ {exchange}"
+
+  - id: pika-basic-consume
+    description: "channel.basic_consume(queue=\"q\", on_message_callback=cb) / basic_consume(\"q\", cb) -> queue:rabbitmq:<q> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: pika
+      callPattern: "**.basic_consume"
+    capture:
+      queue: "kwarg:queue"
+      queuePos: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      fallbackIdTemplate: "queue:rabbitmq:{queuePos}"
+      label: "RabbitMQ {queue}"
+
+  # aio-pika: `ex = await ch.declare_exchange("x"); await ex.publish(msg, routing_key=k)` and
+  # `q = await ch.declare_queue("q"); await q.consume(cb)` are semantic facts (languages/python.ts: the
+  # name lives on the declaring call of another statement). The default exchange is on the path:
+  - id: aio-pika-default-exchange-publish
+    description: "channel.default_exchange.publish(msg, routing_key=\"q\") -> queue:rabbitmq:<q>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: aio_pika
+      callPattern: "**.default_exchange.publish"
+    capture:
+      routingKey: "kwarg:routing_key"
+      routingKeyPos: "arg1"
+    target:
+      idTemplate: "queue:rabbitmq:{routingKey}"
+      fallbackIdTemplate: "queue:rabbitmq:{routingKeyPos}"
+      label: "RabbitMQ {routingKey}"
+
+  # ================================================================== MongoDB (pymongo / motor)
+  # client["shop"]["users"], client.shop.users, db = client["shop"] / client.get_database("shop"),
+  # db.users, db["users"], db.get_collection("users"): string subscripts and access aliases are part of
+  # the call path (languages/python.ts), so the collection is a path segment or the get_collection arg.
+  # Read ops -> reads_from, write ops -> writes_to; a bare get_collection("x") (e.g. bound to a variable
+  # whose later calls lose the name) -> queries.
+  - id: pymongo-read-accessor
+    description: "db.get_collection(\"users\").find(...) -> reads_from db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: &mongoMods [pymongo, "pymongo.*", motor, "motor.*"]
+      constructor: &mongoClients [MongoClient, AsyncMongoClient, AsyncIOMotorClient]
+      callPattern: "**.get_collection.find|find_one|aggregate|count_documents|estimated_document_count|distinct|watch|find_raw_batches|aggregate_raw_batches"
+    capture:
+      collection: "arg0@get_collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: pymongo-read-db
+    description: "db.users.find(...) / db[\"users\"].find_one(...) on a database binding -> reads_from db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: *mongoMods
+      constructor: *mongoClients
+      callPattern: "*.find|find_one|aggregate|count_documents|estimated_document_count|distinct|watch|find_raw_batches|aggregate_raw_batches"
+      notCallPattern: "get_collection.*"
+    capture:
+      collection: "callee0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: pymongo-read-client
+    description: "client[\"shop\"][\"users\"].find(...) / client.shop.users.find(...) -> reads_from db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: *mongoMods
+      constructor: *mongoClients
+      callPattern: "*.*.find|find_one|aggregate|count_documents|estimated_document_count|distinct|watch|find_raw_batches|aggregate_raw_batches"
+      notCallPattern: "*.get_collection.*"
+    capture:
+      collection: "callee1|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: pymongo-write-accessor
+    description: "db.get_collection(\"users\").insert_one(...) -> writes_to db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: *mongoMods
+      constructor: *mongoClients
+      callPattern: "**.get_collection.insert_one|insert_many|update_one|update_many|replace_one|delete_one|delete_many|bulk_write|find_one_and_update|find_one_and_replace|find_one_and_delete"
+    capture:
+      collection: "arg0@get_collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: pymongo-write-db
+    description: "db.users.insert_one(...) on a database binding -> writes_to db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: *mongoMods
+      constructor: *mongoClients
+      callPattern: "*.insert_one|insert_many|update_one|update_many|replace_one|delete_one|delete_many|bulk_write|find_one_and_update|find_one_and_replace|find_one_and_delete"
+      notCallPattern: "get_collection.*"
+    capture:
+      collection: "callee0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: pymongo-write-client
+    description: "client.shop.users.update_one(...) -> writes_to db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: *mongoMods
+      constructor: *mongoClients
+      callPattern: "*.*.insert_one|insert_many|update_one|update_many|replace_one|delete_one|delete_many|bulk_write|find_one_and_update|find_one_and_replace|find_one_and_delete"
+      notCallPattern: "*.get_collection.*"
+    capture:
+      collection: "callee1|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: pymongo-collection
+    description: "users = db.get_collection(\"users\") (not followed by an operation in the same chain) -> queries db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: *mongoMods
+      constructor: *mongoClients
+      callPattern: "**.get_collection"
+      outermost: true
+    capture:
+      collection: "arg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  # ================================================================== GCP Pub/Sub
+  # Topic / subscription names come from the path helpers (`publisher.topic_path(project, "orders")`):
+  # any topic_path() use counts as publishing (inferred, like the TS `pubsub.topic("x")` rule). A
+  # literal "projects/p/topics/orders" passed straight to publish() is matched too.
+  - id: gcp-pubsub-topic-path-py
+    description: "PublisherClient().topic_path(project, \"orders\") -> publishes queue:pubsub:orders"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: inferred
+    match:
+      importPrefix: &pubsubMods ["google.cloud", "google.cloud.pubsub*"]
+      constructor: PublisherClient
+      callPattern: "topic_path"
+    capture:
+      topic: "arg1"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: gcp-pubsub-publish-literal-py
+    description: "publisher.publish(\"projects/p/topics/orders\", data) -> publishes queue:pubsub:orders"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: *pubsubMods
+      constructor: PublisherClient
+      callPattern: "publish"
+      argLiteral: { index: 0, pattern: "/topics/[^/]+$" }
+    capture:
+      topic: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: gcp-pubsub-subscription-path-py
+    description: "SubscriberClient().subscription_path(project, \"orders-sub\") -> queue:pubsub:orders-sub consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: inferred
+    direction: incoming
+    match:
+      importPrefix: *pubsubMods
+      constructor: SubscriberClient
+      callPattern: "subscription_path"
+    capture:
+      subscription: "arg1"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub subscription {subscription}"
+
+  - id: gcp-pubsub-subscribe-literal-py
+    description: "subscriber.subscribe(\"projects/p/subscriptions/orders-sub\", callback) -> queue:pubsub:orders-sub consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: *pubsubMods
+      constructor: SubscriberClient
+      callPattern: "subscribe"
+      argLiteral: { index: 0, pattern: "/subscriptions/[^/]+$" }
+    capture:
+      subscription: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub subscription {subscription}"
+
+  # ================================================================== Azure Service Bus / Blob / Key Vault
+  # ServiceBusClient(...) or ServiceBusClient.from_connection_string(cs) (ctorName from_connection_string).
+  # Topics share the queue:servicebus: namespace (as the TS createSender(topic) rule).
+  - id: azure-servicebus-queue-sender-py
+    description: "client.get_queue_sender(queue_name=\"orders\") -> publishes queue:servicebus:orders"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: &sbMods [azure.servicebus, "azure.servicebus.*"]
+      constructor: &sbClients [ServiceBusClient, from_connection_string]
+      callPattern: "get_queue_sender"
+    capture:
+      queue: "kwarg:queue_name"
+      queuePos: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      fallbackIdTemplate: "queue:servicebus:{queuePos}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-topic-sender-py
+    description: "client.get_topic_sender(topic_name=\"events\") -> publishes queue:servicebus:events"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: *sbMods
+      constructor: *sbClients
+      callPattern: "get_topic_sender"
+    capture:
+      queue: "kwarg:topic_name"
+      queuePos: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      fallbackIdTemplate: "queue:servicebus:{queuePos}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-queue-receiver-py
+    description: "client.get_queue_receiver(queue_name=\"orders\") -> queue:servicebus:orders consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: *sbMods
+      constructor: *sbClients
+      callPattern: "get_queue_receiver"
+    capture:
+      queue: "kwarg:queue_name"
+      queuePos: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      fallbackIdTemplate: "queue:servicebus:{queuePos}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-subscription-receiver-py
+    description: "client.get_subscription_receiver(topic_name=\"events\", subscription_name=...) -> queue:servicebus:events consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: *sbMods
+      constructor: *sbClients
+      callPattern: "get_subscription_receiver"
+    capture:
+      queue: "kwarg:topic_name"
+      queuePos: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      fallbackIdTemplate: "queue:servicebus:{queuePos}"
+      label: "Service Bus {queue}"
+
+  - id: azure-blob-container-py
+    description: "BlobServiceClient...get_container_client(\"invoices\") -> cloud:azureblob:invoices"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: &blobMods [azure.storage.blob, "azure.storage.blob.*"]
+      callPattern: "**.get_container_client"
+    capture:
+      container: "kwarg:container"
+      containerPos: "arg0"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      fallbackIdTemplate: "cloud:azureblob:{containerPos}"
+      label: "Azure Blob {container}"
+
+  # get_blob_client(container=, blob=) on the service client; ContainerClient.get_blob_client("file")
+  # takes a blob name positionally, so only the keyword form is matched.
+  - id: azure-blob-client-py
+    description: "service.get_blob_client(container=\"invoices\", blob=...) -> cloud:azureblob:invoices"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: *blobMods
+      callPattern: "**.get_blob_client"
+    capture:
+      container: "kwarg:container"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-blob-container-ctor-py
+    description: "ContainerClient(url, \"invoices\") / ContainerClient|BlobClient.from_connection_string(cs, container_name=\"invoices\")"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: new
+      importPrefix: *blobMods
+      constructor: [ContainerClient, BlobClient]
+    capture:
+      container: "kwarg:container_name"
+      containerPos: "arg1"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      fallbackIdTemplate: "cloud:azureblob:{containerPos}"
+      label: "Azure Blob {container}"
+
+  - id: azure-keyvault-secret-py
+    description: "SecretClient(vault_url, credential).get_secret(\"name\") -> cloud:keyvault:<name>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: [azure.keyvault.secrets, "azure.keyvault.secrets.*"]
+      constructor: SecretClient
+      callPattern: "get_secret|set_secret|begin_delete_secret|update_secret_properties"
+    capture:
+      secret: "arg0"
+      secretKw: "kwarg:name"
+    target:
+      idTemplate: "cloud:keyvault:{secret}"
+      fallbackIdTemplate: "cloud:keyvault:{secretKw}"
+      label: "Key Vault secret {secret}"
+
+  # ================================================================== Supabase (supabase-py)
+  # supabase = create_client(url, key). Tables are Postgres tables -> db:sql:<t> (joins with migrations).
+  - id: supabase-table-py
+    description: "supabase.table(\"orders\") / supabase.from_(\"orders\") -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: &supaMods [supabase, "supabase.*"]
+      constructor: &supaClients [create_client, acreate_client, create_async_client, Client, AsyncClient]
+      callPattern: "table|from_"
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: supabase-storage-bucket-py
+    description: "supabase.storage.from_(\"avatars\") -> cloud:supabase-storage:avatars"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: *supaMods
+      constructor: *supaClients
+      callPattern: "storage.from_"
+    capture:
+      bucket: "arg0"
+    target:
+      idTemplate: "cloud:supabase-storage:{bucket}"
+      label: "Supabase Storage {bucket}"
+
+  - id: supabase-functions-invoke-py
+    description: "supabase.functions.invoke(\"name\", invoke_options=...) -> cloud:supabase-functions:<name>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: *supaMods
+      constructor: *supaClients
+      callPattern: "functions.invoke"
+    capture:
+      fn: "arg0"
+    target:
+      idTemplate: "cloud:supabase-functions:{fn}"
+      label: "Supabase function {fn}"
+
+  - id: supabase-auth-py
+    description: "supabase.auth.sign_in_with_password(...) / supabase.auth.admin.* -> saas:supabase-auth"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: *supaMods
+      constructor: *supaClients
+      callPattern: ["auth.*", "auth.*.*"]
+    target:
+      idTemplate: "saas:supabase-auth"
+      label: "Supabase Auth"

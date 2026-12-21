@@ -1,0 +1,34 @@
+{
+  "name": "@lscall/grammar-csharp",
+  "version": "0.1.0",
+  "description": "C# tree-sitter grammar (WebAssembly) for lscall",
+  "homepage": "https://github.com/ahamza1/lscall#readme",
+  "bugs": {
+    "url": "https://github.com/ahamza1/lscall/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahamza1/lscall.git",
+    "directory": "packages/grammar-csharp"
+  },
+  "author": "ahamza1",
+  "license": "MIT",
+  "files": [
+    "grammar.wasm",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "exports": {
+    "./grammar.wasm": "./grammar.wasm",
+    "./package.json": "./package.json"
+  },
+  "lscall": {
+    "grammar": "c_sharp"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/sync-grammars.mjs --only c_sharp"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

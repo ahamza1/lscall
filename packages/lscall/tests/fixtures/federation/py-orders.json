@@ -1,0 +1,234 @@
+{
+  "meta": {
+    "schemaVersion": 2,
+    "generatedAt": "2026-12-03T00:00:00.000Z",
+    "commitSha": "bbb222",
+    "contentDigest": "digest-orders",
+    "toolVersion": "1.5.0",
+    "coverage": {
+      "filesScanned": 4,
+      "unresolvedCount": 0
+    },
+    "languages": [
+      "py"
+    ]
+  },
+  "nodesById": {
+    "http:DELETE:/orders/{id}": {
+      "id": "http:DELETE:/orders/{id}",
+      "kind": "route",
+      "label": "DELETE /orders/{id}",
+      "service": "orders",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 30,
+          "column": 1
+        }
+      ],
+      "layer": "domain",
+      "meta": {
+        "method": "DELETE"
+      }
+    },
+    "http:GET:/orders/{id}": {
+      "id": "http:GET:/orders/{id}",
+      "kind": "route",
+      "label": "GET /orders/{id}",
+      "service": "orders",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 20,
+          "column": 1
+        }
+      ],
+      "layer": "domain",
+      "meta": {
+        "method": "GET"
+      }
+    },
+    "http:POST:/billing/charges": {
+      "id": "http:POST:/billing/charges",
+      "kind": "route",
+      "label": "POST /billing/charges",
+      "service": "unknown",
+      "confidence": "exact",
+      "locations": [],
+      "layer": "domain",
+      "meta": {
+        "method": "POST"
+      }
+    },
+    "http:POST:/orders": {
+      "id": "http:POST:/orders",
+      "kind": "route",
+      "label": "POST /orders",
+      "service": "orders",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 12,
+          "column": 1
+        }
+      ],
+      "layer": "domain",
+      "meta": {
+        "method": "POST",
+        "auth": "jwt"
+      }
+    },
+    "kafka:orders.created": {
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "service": "kafka",
+      "confidence": "exact",
+      "locations": [],
+      "layer": "messaging",
+      "groupKey": "kafka"
+    },
+    "service:orders": {
+      "id": "service:orders",
+      "kind": "service",
+      "label": "orders",
+      "service": "orders",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 1,
+          "column": 1
+        }
+      ],
+      "layer": "domain"
+    }
+  },
+  "edgesById": {
+    "http:DELETE:/orders/{id}|http_call|service:orders": {
+      "source": "http:DELETE:/orders/{id}",
+      "kind": "http_call",
+      "target": "service:orders",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 30,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "layer": "domain",
+      "id": "http:DELETE:/orders/{id}|http_call|service:orders"
+    },
+    "http:GET:/orders/{id}|http_call|service:orders": {
+      "source": "http:GET:/orders/{id}",
+      "kind": "http_call",
+      "target": "service:orders",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 20,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "layer": "domain",
+      "id": "http:GET:/orders/{id}|http_call|service:orders"
+    },
+    "http:POST:/orders|http_call|service:orders": {
+      "source": "http:POST:/orders",
+      "kind": "http_call",
+      "target": "service:orders",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/main.py",
+          "line": 12,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "layer": "domain",
+      "id": "http:POST:/orders|http_call|service:orders"
+    },
+    "service:orders|http_call|http:POST:/billing/charges": {
+      "source": "service:orders",
+      "kind": "http_call",
+      "target": "http:POST:/billing/charges",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/billing.py",
+          "line": 15,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "layer": "domain",
+      "id": "service:orders|http_call|http:POST:/billing/charges"
+    },
+    "service:orders|publishes|kafka:orders.created": {
+      "source": "service:orders",
+      "kind": "publishes",
+      "target": "kafka:orders.created",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "py-orders",
+          "file": "app/events.py",
+          "line": 8,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "layer": "messaging",
+      "id": "service:orders|publishes|kafka:orders.created"
+    }
+  },
+  "outgoingById": {
+    "service:orders": [
+      "service:orders|http_call|http:POST:/billing/charges",
+      "service:orders|publishes|kafka:orders.created"
+    ],
+    "http:POST:/orders": [
+      "http:POST:/orders|http_call|service:orders"
+    ],
+    "http:GET:/orders/{id}": [
+      "http:GET:/orders/{id}|http_call|service:orders"
+    ],
+    "http:DELETE:/orders/{id}": [
+      "http:DELETE:/orders/{id}|http_call|service:orders"
+    ],
+    "kafka:orders.created": [],
+    "http:POST:/billing/charges": []
+  },
+  "incomingById": {
+    "service:orders": [
+      "http:DELETE:/orders/{id}|http_call|service:orders",
+      "http:GET:/orders/{id}|http_call|service:orders",
+      "http:POST:/orders|http_call|service:orders"
+    ],
+    "http:POST:/orders": [],
+    "http:GET:/orders/{id}": [],
+    "http:DELETE:/orders/{id}": [],
+    "kafka:orders.created": [
+      "service:orders|publishes|kafka:orders.created"
+    ],
+    "http:POST:/billing/charges": [
+      "service:orders|http_call|http:POST:/billing/charges"
+    ]
+  }
+}

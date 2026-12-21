@@ -1,0 +1,350 @@
+{
+  "edgesById": {
+    "http:POST:/notifications|http_call|service:java-notify": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/notifications|http_call|service:java-notify",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 17,
+          "repo": "java-notify"
+        }
+      ],
+      "source": "http:POST:/notifications",
+      "target": "service:java-notify"
+    },
+    "kafka:orders.created|consumes|service:java-notify": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:java-notify",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 18,
+          "repo": "java-notify"
+        }
+      ],
+      "source": "kafka:orders.created",
+      "target": "service:java-notify"
+    },
+    "kafka:payments.settled|consumes|service:java-notify": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:payments.settled|consumes|service:java-notify",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 5,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 9,
+          "repo": "java-notify"
+        }
+      ],
+      "source": "kafka:payments.settled",
+      "target": "service:java-notify"
+    },
+    "service:java-notify|http_call|http:GET:/orders/{id}": {
+      "ambiguityReason": "@Value ordersUrl; spring property orders.url from src/main/resources/application.yml; path parameter(s) templated: id",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:java-notify|http_call|http:GET:/orders/{id}",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/OrdersClient.java",
+          "line": 16,
+          "repo": "java-notify"
+        }
+      ],
+      "resolvedFrom": [
+        "src/main/resources/application.yml:5"
+      ],
+      "source": "service:java-notify",
+      "target": "http:GET:/orders/{id}"
+    },
+    "service:java-notify|queries|db:sql:notifications": {
+      "confidence": "exact",
+      "count": 4,
+      "id": "service:java-notify|queries|db:sql:notifications",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/main/java/com/acme/notify/Notification.java",
+          "line": 8,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 19,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 22,
+          "repo": "java-notify"
+        },
+        {
+          "column": 9,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 11,
+          "repo": "java-notify"
+        }
+      ],
+      "rule": "jvm/jpa-entity",
+      "source": "service:java-notify",
+      "target": "db:sql:notifications"
+    },
+    "service:java-notify|rpc_call|grpc:billing.Billing/Charge": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:java-notify|rpc_call|grpc:billing.Billing/Charge",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "src/main/java/com/acme/notify/BillingClient.java",
+          "line": 21,
+          "repo": "java-notify"
+        }
+      ],
+      "source": "service:java-notify",
+      "target": "grpc:billing.Billing/Charge"
+    }
+  },
+  "incomingById": {
+    "db:sql:notifications": [
+      "service:java-notify|queries|db:sql:notifications"
+    ],
+    "grpc:billing.Billing/Charge": [
+      "service:java-notify|rpc_call|grpc:billing.Billing/Charge"
+    ],
+    "http:GET:/orders/{id}": [
+      "service:java-notify|http_call|http:GET:/orders/{id}"
+    ],
+    "http:POST:/notifications": [],
+    "kafka:orders.created": [],
+    "kafka:payments.settled": [],
+    "service:java-notify": [
+      "http:POST:/notifications|http_call|service:java-notify",
+      "kafka:orders.created|consumes|service:java-notify",
+      "kafka:payments.settled|consumes|service:java-notify"
+    ]
+  },
+  "meta": {
+    "contentDigest": "83fb2f56631f368205a2b4f7dab87cc95ce1bba4a8543af2306c769d73f98bac",
+    "coverage": {
+      "filesScanned": 8,
+      "unresolvedCount": 0
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "languages": [
+      "java",
+      "kotlin"
+    ],
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "db:sql:notifications": {
+      "confidence": "exact",
+      "id": "db:sql:notifications",
+      "kind": "table",
+      "label": "SQL notifications",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/main/java/com/acme/notify/Notification.java",
+          "line": 8,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 19,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 22,
+          "repo": "java-notify"
+        },
+        {
+          "column": 9,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 11,
+          "repo": "java-notify"
+        }
+      ],
+      "meta": {
+        "rule": "jvm/jpa-entity"
+      },
+      "service": "sql"
+    },
+    "grpc:billing.Billing/Charge": {
+      "confidence": "exact",
+      "id": "grpc:billing.Billing/Charge",
+      "kind": "rpc",
+      "label": "billing.Billing/Charge",
+      "layer": "domain",
+      "locations": [],
+      "service": "unknown"
+    },
+    "http:GET:/orders/{id}": {
+      "confidence": "inferred",
+      "id": "http:GET:/orders/{id}",
+      "kind": "route",
+      "label": "GET /orders/{id}",
+      "layer": "domain",
+      "locations": [],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "unknown"
+    },
+    "http:POST:/notifications": {
+      "confidence": "exact",
+      "id": "http:POST:/notifications",
+      "kind": "route",
+      "label": "POST /notifications",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 17,
+          "repo": "java-notify"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "java-notify"
+    },
+    "kafka:orders.created": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "layer": "messaging",
+      "locations": [],
+      "service": "kafka"
+    },
+    "kafka:payments.settled": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:payments.settled",
+      "kind": "queue",
+      "label": "payments.settled",
+      "layer": "messaging",
+      "locations": [],
+      "service": "kafka"
+    },
+    "service:java-notify": {
+      "confidence": "exact",
+      "id": "service:java-notify",
+      "kind": "service",
+      "label": "java-notify",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "src/main/java/com/acme/notify/BillingClient.java",
+          "line": 21,
+          "repo": "java-notify"
+        },
+        {
+          "column": 1,
+          "file": "src/main/java/com/acme/notify/Notification.java",
+          "line": 8,
+          "repo": "java-notify"
+        },
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 17,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 19,
+          "repo": "java-notify"
+        },
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 18,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 22,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/OrdersClient.java",
+          "line": 16,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 9,
+          "repo": "java-notify"
+        },
+        {
+          "column": 9,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 11,
+          "repo": "java-notify"
+        },
+        {
+          "column": 7,
+          "file": "src/main/proto/billing.proto",
+          "line": 9,
+          "repo": "java-notify"
+        }
+      ],
+      "service": "java-notify"
+    }
+  },
+  "outgoingById": {
+    "db:sql:notifications": [],
+    "grpc:billing.Billing/Charge": [],
+    "http:GET:/orders/{id}": [],
+    "http:POST:/notifications": [
+      "http:POST:/notifications|http_call|service:java-notify"
+    ],
+    "kafka:orders.created": [
+      "kafka:orders.created|consumes|service:java-notify"
+    ],
+    "kafka:payments.settled": [
+      "kafka:payments.settled|consumes|service:java-notify"
+    ],
+    "service:java-notify": [
+      "service:java-notify|http_call|http:GET:/orders/{id}",
+      "service:java-notify|queries|db:sql:notifications",
+      "service:java-notify|rpc_call|grpc:billing.Billing/Charge"
+    ]
+  }
+}

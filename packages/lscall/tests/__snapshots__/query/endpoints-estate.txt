@@ -1,0 +1,43 @@
+11 endpoints (http 7, grpc 1, topic 3)
+
+HTTP:
+  GET /api/ledger/{id}  [http:GET:/api/ledger/{id}]
+    owner: dotnet-ledger · called by: nobody · exact
+    ! uncalled
+    at dotnet-ledger:Controllers/LedgerController.cs:18
+  GET /billing/charges/{id}  [http:GET:/billing/charges/{id}]
+    owner: go-billing · called by: nobody · exact
+    ! uncalled
+    at go-billing:main.go:34
+  GET /orders/{id}  [http:GET:/orders/{id}]
+    owner: py-orders · called by: java-notify, ts-web · exact
+    at py-orders:app/main.py:34
+  POST /billing/charges  [http:POST:/billing/charges]
+    owner: go-billing · called by: py-orders · exact
+    at go-billing:main.go:33
+  POST /ledger/entries  [http:POST:/ledger/entries]
+    owner: dotnet-ledger · called by: nobody · exact
+    ! uncalled
+    at dotnet-ledger:Program.cs:18
+  POST /notifications  [http:POST:/notifications]
+    owner: java-notify · called by: dotnet-ledger · exact
+    at java-notify:src/main/java/com/acme/notify/NotificationController.java:17
+  POST /orders  [http:POST:/orders]
+    owner: py-orders · called by: ts-web · exact
+    at py-orders:app/main.py:20
+
+GRPC:
+  Charge  [grpc:billing.Billing/Charge]
+    owner: go-billing · called by: java-notify · exact
+    at go-billing:main.go:44, go-billing:proto/billing.proto:8
+
+TOPIC:
+  orders.created  [kafka:orders.created]
+    producers: py-orders · consumers: go-billing, java-notify · exact
+    at py-orders:app/events.py:13, go-billing:internal/events/events.go:19, java-notify:src/main/java/com/acme/notify/OrderEventsListener.java:18
+  payments.settled  [kafka:payments.settled]
+    producers: go-billing · consumers: dotnet-ledger, java-notify · exact
+    at dotnet-ledger:Messaging/PaymentsConsumer.cs:26, go-billing:internal/events/events.go:44, java-notify:src/main/kotlin/com/acme/notify/PaymentsListener.kt:9
+  send_receipt  [queue:celery:send_receipt]
+    producers: py-orders · consumers: py-orders · exact
+    at py-orders:app/main.py:30, py-orders:app/tasks.py:8

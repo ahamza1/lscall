@@ -1,0 +1,435 @@
+{
+  "edgesById": {
+    "http:GET:/invoices/{id}|http_call|service:billing-svc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/invoices/{id}|http_call|service:billing-svc",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/billing-svc/src/routes.ts",
+          "line": 4,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "http:GET:/invoices/{id}",
+      "target": "service:billing-svc"
+    },
+    "http:POST:/checkout|http_call|service:checkout-svc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/checkout|http_call|service:checkout-svc",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/checkout-svc/src/server.ts",
+          "line": 7,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "http:POST:/checkout",
+      "target": "service:checkout-svc"
+    },
+    "http:POST:/invoices|http_call|service:billing-svc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/invoices|http_call|service:billing-svc",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/billing-svc/src/routes.ts",
+          "line": 5,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "http:POST:/invoices",
+      "target": "service:billing-svc"
+    },
+    "http:POST:/refunds/{id}|http_call|service:billing-svc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/refunds/{id}|http_call|service:billing-svc",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/billing-svc/src/refunds.controller.ts",
+          "line": 5,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "http:POST:/refunds/{id}",
+      "target": "service:billing-svc"
+    },
+    "kafka:orders.created|consumes|service:billing-svc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:billing-svc",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/billing-svc/src/consumer.ts",
+          "line": 6,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "kafka:orders.created",
+      "target": "service:billing-svc"
+    },
+    "service:checkout-svc|http_call|http:ANY:<dynamic>": {
+      "ambiguityReason": "URL is not statically resolvable: target; identifier target is not a resolvable const",
+      "confidence": "dynamic",
+      "count": 1,
+      "id": "service:checkout-svc|http_call|http:ANY:<dynamic>",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/checkout-svc/src/server.ts",
+          "line": 14,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "service:checkout-svc",
+      "target": "http:ANY:<dynamic>"
+    },
+    "service:checkout-svc|publishes|kafka:orders.created": {
+      "ambiguityReason": "topic resolved via process.env.ORDERS_TOPIC from packages/checkout-svc/.env.example",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:checkout-svc|publishes|kafka:orders.created",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/checkout-svc/src/server.ts",
+          "line": 8,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "resolvedFrom": [
+        "packages/checkout-svc/.env.example:1"
+      ],
+      "source": "service:checkout-svc",
+      "target": "kafka:orders.created"
+    },
+    "service:web-app|http_call|http:GET:/orders/{id}": {
+      "ambiguityReason": "const API_BASE; path parameter(s) templated: id",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:web-app|http_call|http:GET:/orders/{id}",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 10,
+          "file": "packages/web-app/src/api.ts",
+          "line": 8,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "service:web-app",
+      "target": "http:GET:/orders/{id}"
+    },
+    "service:web-app|http_call|http:POST:/checkout": {
+      "ambiguityReason": "const API_BASE",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:web-app|http_call|http:POST:/checkout",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 10,
+          "file": "packages/web-app/src/api.ts",
+          "line": 4,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "source": "service:web-app",
+      "target": "http:POST:/checkout"
+    }
+  },
+  "incomingById": {
+    "http:ANY:<dynamic>": [
+      "service:checkout-svc|http_call|http:ANY:<dynamic>"
+    ],
+    "http:GET:/invoices/{id}": [],
+    "http:GET:/orders/{id}": [
+      "service:web-app|http_call|http:GET:/orders/{id}"
+    ],
+    "http:POST:/checkout": [
+      "service:web-app|http_call|http:POST:/checkout"
+    ],
+    "http:POST:/invoices": [],
+    "http:POST:/refunds/{id}": [],
+    "kafka:orders.created": [
+      "service:checkout-svc|publishes|kafka:orders.created"
+    ],
+    "service:billing-svc": [
+      "http:GET:/invoices/{id}|http_call|service:billing-svc",
+      "http:POST:/invoices|http_call|service:billing-svc",
+      "http:POST:/refunds/{id}|http_call|service:billing-svc",
+      "kafka:orders.created|consumes|service:billing-svc"
+    ],
+    "service:checkout-svc": [
+      "http:POST:/checkout|http_call|service:checkout-svc"
+    ],
+    "service:web-app": []
+  },
+  "meta": {
+    "contentDigest": "4185f65d008dfb8aa68adfae9d3e39dd8d9b460028655c1ec95707b9fd0e4465",
+    "coverage": {
+      "filesScanned": 5,
+      "unresolvedCount": 1
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "http:ANY:<dynamic>": {
+      "confidence": "dynamic",
+      "id": "http:ANY:<dynamic>",
+      "kind": "route",
+      "label": "<dynamic>",
+      "layer": "domain",
+      "locations": [],
+      "service": "unknown"
+    },
+    "http:GET:/invoices/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/invoices/{id}",
+      "kind": "route",
+      "label": "GET /invoices/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/billing-svc/src/routes.ts",
+          "line": 4,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "billing-svc"
+    },
+    "http:GET:/orders/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/orders/{id}",
+      "kind": "route",
+      "label": "GET /orders/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "packages/api-gateway/openapi.yaml",
+          "line": 14,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "api-gateway"
+    },
+    "http:POST:/checkout": {
+      "confidence": "exact",
+      "id": "http:POST:/checkout",
+      "kind": "route",
+      "label": "POST /checkout",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "packages/api-gateway/openapi.yaml",
+          "line": 8,
+          "repo": "sample-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/checkout-svc/src/server.ts",
+          "line": 7,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "api-gateway"
+    },
+    "http:POST:/invoices": {
+      "confidence": "exact",
+      "id": "http:POST:/invoices",
+      "kind": "route",
+      "label": "POST /invoices",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/billing-svc/src/routes.ts",
+          "line": 5,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "billing-svc"
+    },
+    "http:POST:/refunds/{id}": {
+      "confidence": "exact",
+      "id": "http:POST:/refunds/{id}",
+      "kind": "route",
+      "label": "POST /refunds/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "packages/billing-svc/src/refunds.controller.ts",
+          "line": 5,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "billing-svc"
+    },
+    "kafka:orders.created": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "layer": "messaging",
+      "locations": [],
+      "service": "kafka"
+    },
+    "service:billing-svc": {
+      "confidence": "exact",
+      "id": "service:billing-svc",
+      "kind": "service",
+      "label": "billing-svc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "packages/billing-svc/src/consumer.ts",
+          "line": 6,
+          "repo": "sample-monorepo"
+        },
+        {
+          "column": 3,
+          "file": "packages/billing-svc/src/refunds.controller.ts",
+          "line": 5,
+          "repo": "sample-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/billing-svc/src/routes.ts",
+          "line": 4,
+          "repo": "sample-monorepo"
+        },
+        {
+          "column": 1,
+          "file": "packages/billing-svc/src/routes.ts",
+          "line": 5,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "service": "billing-svc"
+    },
+    "service:checkout-svc": {
+      "confidence": "exact",
+      "id": "service:checkout-svc",
+      "kind": "service",
+      "label": "checkout-svc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "packages/checkout-svc/src/server.ts",
+          "line": 7,
+          "repo": "sample-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/checkout-svc/src/server.ts",
+          "line": 8,
+          "repo": "sample-monorepo"
+        },
+        {
+          "column": 9,
+          "file": "packages/checkout-svc/src/server.ts",
+          "line": 14,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "service": "checkout-svc"
+    },
+    "service:web-app": {
+      "confidence": "exact",
+      "id": "service:web-app",
+      "kind": "service",
+      "label": "web-app",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 10,
+          "file": "packages/web-app/src/api.ts",
+          "line": 4,
+          "repo": "sample-monorepo"
+        },
+        {
+          "column": 10,
+          "file": "packages/web-app/src/api.ts",
+          "line": 8,
+          "repo": "sample-monorepo"
+        }
+      ],
+      "service": "web-app"
+    }
+  },
+  "outgoingById": {
+    "http:ANY:<dynamic>": [],
+    "http:GET:/invoices/{id}": [
+      "http:GET:/invoices/{id}|http_call|service:billing-svc"
+    ],
+    "http:GET:/orders/{id}": [],
+    "http:POST:/checkout": [
+      "http:POST:/checkout|http_call|service:checkout-svc"
+    ],
+    "http:POST:/invoices": [
+      "http:POST:/invoices|http_call|service:billing-svc"
+    ],
+    "http:POST:/refunds/{id}": [
+      "http:POST:/refunds/{id}|http_call|service:billing-svc"
+    ],
+    "kafka:orders.created": [
+      "kafka:orders.created|consumes|service:billing-svc"
+    ],
+    "service:billing-svc": [],
+    "service:checkout-svc": [
+      "service:checkout-svc|http_call|http:ANY:<dynamic>",
+      "service:checkout-svc|publishes|kafka:orders.created"
+    ],
+    "service:web-app": [
+      "service:web-app|http_call|http:GET:/orders/{id}",
+      "service:web-app|http_call|http:POST:/checkout"
+    ]
+  }
+}

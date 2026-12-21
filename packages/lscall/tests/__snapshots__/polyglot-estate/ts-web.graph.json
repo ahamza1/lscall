@@ -1,0 +1,114 @@
+{
+  "edgesById": {
+    "service:ts-web|http_call|http:GET:/orders/{id}": {
+      "ambiguityReason": "path parameter(s) templated: id",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:ts-web|http_call|http:GET:/orders/{id}",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 12,
+          "repo": "ts-web"
+        }
+      ],
+      "source": "service:ts-web",
+      "target": "http:GET:/orders/{id}"
+    },
+    "service:ts-web|http_call|http:POST:/orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:ts-web|http_call|http:POST:/orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 7,
+          "repo": "ts-web"
+        }
+      ],
+      "source": "service:ts-web",
+      "target": "http:POST:/orders"
+    }
+  },
+  "incomingById": {
+    "http:GET:/orders/{id}": [
+      "service:ts-web|http_call|http:GET:/orders/{id}"
+    ],
+    "http:POST:/orders": [
+      "service:ts-web|http_call|http:POST:/orders"
+    ],
+    "service:ts-web": []
+  },
+  "meta": {
+    "contentDigest": "33f3802382b172984ed21ceae64fb6fa80b3bd57fa463cc437155bbe905c5897",
+    "coverage": {
+      "filesScanned": 1,
+      "unresolvedCount": 0
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "http:GET:/orders/{id}": {
+      "confidence": "inferred",
+      "id": "http:GET:/orders/{id}",
+      "kind": "route",
+      "label": "GET /orders/{id}",
+      "layer": "domain",
+      "locations": [],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "unknown"
+    },
+    "http:POST:/orders": {
+      "confidence": "exact",
+      "id": "http:POST:/orders",
+      "kind": "route",
+      "label": "POST /orders",
+      "layer": "domain",
+      "locations": [],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "unknown"
+    },
+    "service:ts-web": {
+      "confidence": "exact",
+      "id": "service:ts-web",
+      "kind": "service",
+      "label": "ts-web",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 7,
+          "repo": "ts-web"
+        },
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 12,
+          "repo": "ts-web"
+        }
+      ],
+      "service": "ts-web"
+    }
+  },
+  "outgoingById": {
+    "http:GET:/orders/{id}": [],
+    "http:POST:/orders": [],
+    "service:ts-web": [
+      "service:ts-web|http_call|http:GET:/orders/{id}",
+      "service:ts-web|http_call|http:POST:/orders"
+    ]
+  }
+}

@@ -1,0 +1,274 @@
+{
+  "edgesById": {
+    "http:GET:/orders|http_call|service:orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/orders|http_call|service:orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 10,
+          "repo": "r"
+        }
+      ],
+      "source": "http:GET:/orders",
+      "target": "service:orders"
+    },
+    "kafka:orders.created|consumes|service:billing": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:billing",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 10,
+          "repo": "r"
+        }
+      ],
+      "source": "kafka:orders.created",
+      "target": "service:billing"
+    },
+    "service:billing|uses|saas:legacy-pay": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:billing|uses|saas:legacy-pay",
+      "kind": "uses",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 10,
+          "repo": "r"
+        }
+      ],
+      "source": "service:billing",
+      "target": "saas:legacy-pay"
+    },
+    "service:orders|publishes|kafka:orders.created": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:orders|publishes|kafka:orders.created",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 10,
+          "repo": "r"
+        }
+      ],
+      "source": "service:orders",
+      "target": "kafka:orders.created"
+    },
+    "service:orders|queries|db:sql:orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:orders|queries|db:sql:orders",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 10,
+          "repo": "r"
+        }
+      ],
+      "source": "service:orders",
+      "target": "db:sql:orders"
+    },
+    "service:web|http_call|http:GET:/orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:web|http_call|http:GET:/orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 10,
+          "repo": "r"
+        }
+      ],
+      "source": "service:web",
+      "target": "http:GET:/orders"
+    }
+  },
+  "incomingById": {
+    "db:sql:orders": [
+      "service:orders|queries|db:sql:orders"
+    ],
+    "http:GET:/orders": [
+      "service:web|http_call|http:GET:/orders"
+    ],
+    "kafka:orders.created": [
+      "service:orders|publishes|kafka:orders.created"
+    ],
+    "saas:legacy-pay": [
+      "service:billing|uses|saas:legacy-pay"
+    ],
+    "service:billing": [
+      "kafka:orders.created|consumes|service:billing"
+    ],
+    "service:orders": [
+      "http:GET:/orders|http_call|service:orders"
+    ],
+    "service:web": []
+  },
+  "meta": {
+    "contentDigest": "2824285c8f2eadb708b313cdf7c984fd3938042d451913883adddb5999567728",
+    "coverage": {
+      "filesScanned": 1,
+      "unresolvedCount": 0
+    },
+    "generatedAt": "base-time",
+    "schemaVersion": 2,
+    "toolVersion": "test"
+  },
+  "nodesById": {
+    "db:sql:orders": {
+      "confidence": "exact",
+      "id": "db:sql:orders",
+      "kind": "table",
+      "label": "db:sql:orders",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 1,
+          "repo": "r"
+        }
+      ],
+      "service": "orders"
+    },
+    "http:GET:/orders": {
+      "confidence": "exact",
+      "id": "http:GET:/orders",
+      "kind": "route",
+      "label": "http:GET:/orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 1,
+          "repo": "r"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "orders"
+    },
+    "kafka:orders.created": {
+      "confidence": "exact",
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "kafka:orders.created",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 1,
+          "repo": "r"
+        }
+      ],
+      "service": "orders"
+    },
+    "saas:legacy-pay": {
+      "confidence": "exact",
+      "id": "saas:legacy-pay",
+      "kind": "external_api",
+      "label": "saas:legacy-pay",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 1,
+          "repo": "r"
+        }
+      ],
+      "service": "billing"
+    },
+    "service:billing": {
+      "confidence": "exact",
+      "id": "service:billing",
+      "kind": "service",
+      "label": "service:billing",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 1,
+          "repo": "r"
+        }
+      ],
+      "service": "billing"
+    },
+    "service:orders": {
+      "confidence": "exact",
+      "id": "service:orders",
+      "kind": "service",
+      "label": "service:orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 1,
+          "repo": "r"
+        }
+      ],
+      "service": "orders"
+    },
+    "service:web": {
+      "confidence": "exact",
+      "id": "service:web",
+      "kind": "service",
+      "label": "service:web",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/a.ts",
+          "line": 1,
+          "repo": "r"
+        }
+      ],
+      "service": "web"
+    }
+  },
+  "outgoingById": {
+    "db:sql:orders": [],
+    "http:GET:/orders": [
+      "http:GET:/orders|http_call|service:orders"
+    ],
+    "kafka:orders.created": [
+      "kafka:orders.created|consumes|service:billing"
+    ],
+    "saas:legacy-pay": [],
+    "service:billing": [
+      "service:billing|uses|saas:legacy-pay"
+    ],
+    "service:orders": [
+      "service:orders|publishes|kafka:orders.created",
+      "service:orders|queries|db:sql:orders"
+    ],
+    "service:web": [
+      "service:web|http_call|http:GET:/orders"
+    ]
+  }
+}

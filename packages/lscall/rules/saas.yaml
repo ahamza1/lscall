@@ -1,0 +1,306 @@
+# Built-in rule pack: SaaS & Identity SDKs.
+#
+# Grammar reference: src/rules/schema.ts (doc comment). Canonical ids: src/core/canonical.ts
+#   saas:<vendor>   (layer saas)
+#   db:firestore:<collection>   (layer data — Firestore lives here because it ships in firebase-admin)
+#
+# Conventions in this pack
+# - Outbound API calls to a vendor          -> edgeKind http_call, nodeKind external_api
+# - Identity / auth / push providers         -> edgeKind uses,      nodeKind external_api
+# - Calls are matched as precisely as the grammar allows (specific callPattern and, where the SDK
+#   requires `new X()`, a `constructor` constraint) so `exact` is honest.
+pack: saas
+version: "1.0.0"
+description: Payments, messaging, AI and identity SDKs (Stripe, Twilio, SendGrid, OpenAI, Azure OpenAI, Anthropic, Gemini, Bedrock, Auth0, Okta, Cognito, Supabase Auth, Firebase).
+rules:
+  # ------------------------------------------------------------------ payments
+  - id: stripe-api
+    description: "Stripe resource calls: stripe.paymentIntents.create(...), stripe.checkout.sessions.create(...), Stripe.webhooks.constructEvent(...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: stripe
+      callPattern: ["*.*", "*.*.*"]
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe API"
+
+  # ------------------------------------------------------------------ messaging / email
+  - id: twilio-api
+    description: "Twilio REST calls: client.messages.create(...), client.calls.create(...), client.verify.v2.services(...).verifications.create(...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: twilio
+      callPattern: "**.create|fetch|list|update|remove|each|page"
+    target:
+      idTemplate: "saas:twilio"
+      label: "Twilio API"
+
+  - id: sendgrid-mail
+    description: "SendGrid mail send: sgMail.send(msg) / sgMail.sendMultiple(msg)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@sendgrid/mail"
+      callPattern: "send|sendMultiple"
+    target:
+      idTemplate: "saas:sendgrid"
+      label: "SendGrid Mail"
+
+  # ------------------------------------------------------------------ AI
+  - id: openai-api
+    description: "OpenAI SDK v4+: openai.chat.completions.create, responses.create, embeddings.create, images/audio/moderations"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: openai
+      # `new AzureOpenAI(...)` ships in the same package and is matched by azure-openai-api below
+      # (matches fire independently, there is no rule precedence), so it is excluded here.
+      notConstructor: [AzureOpenAI]
+      callPattern:
+        - "chat.completions.create|stream|parse"
+        - "beta.chat.completions.create|stream|parse"
+        - "responses.create|stream|parse"
+        - "embeddings.create"
+        - "images.generate|edit|createVariation"
+        - "audio.*.create"
+        - "moderations.create"
+        - "files.create"
+        - "batches.create"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  # Azure OpenAI through the `openai` package: import { AzureOpenAI } from "openai"; new AzureOpenAI({ endpoint, deployment })
+  - id: azure-openai-api
+    description: "openai package AzureOpenAI client: client.chat.completions.create(...) etc. -> saas:azure-openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: openai
+      constructor: AzureOpenAI
+      callPattern:
+        - "chat.completions.create|stream|parse"
+        - "beta.chat.completions.create|stream|parse"
+        - "responses.create|stream|parse"
+        - "embeddings.create"
+        - "images.generate|edit|createVariation"
+        - "audio.*.create"
+        - "moderations.create"
+        - "files.create"
+        - "batches.create"
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  # Legacy @azure/openai (1.0.0-beta): new OpenAIClient(endpoint, credential).getChatCompletions(deployment, messages)
+  - id: azure-openai-legacy-client
+    description: "@azure/openai OpenAIClient: getChatCompletions / streamChatCompletions / getEmbeddings / getImages ... -> saas:azure-openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@azure/openai"
+      constructor: OpenAIClient
+      callPattern: "getChatCompletions|streamChatCompletions|getCompletions|streamCompletions|getEmbeddings|getImages|getAudioTranscription|getAudioTranslation"
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  - id: anthropic-api
+    description: "Anthropic SDK: anthropic.messages.create / stream / countTokens (incl. beta.messages.*)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@anthropic-ai/sdk"
+      callPattern:
+        - "messages.create|stream|countTokens"
+        - "messages.batches.create"
+        - "beta.messages.create|stream|countTokens"
+        - "completions.create"
+    target:
+      idTemplate: "saas:anthropic"
+      label: "Anthropic API"
+
+  - id: google-genai-api
+    description: "Google Gen AI SDK: ai.models.generateContent / generateContentStream / embedContent, ai.chats.create"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@google/genai"
+      callPattern:
+        - "models.generateContent|generateContentStream|embedContent|countTokens|generateImages|generateVideos"
+        - "chats.create"
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  # AWS Bedrock Runtime: new BedrockRuntimeClient({}).send(new ConverseCommand({ modelId, messages }))
+  - id: aws-bedrock-runtime
+    description: "BedrockRuntimeClient.send(new InvokeModel(WithResponseStream)Command|Converse(Stream)Command(...)) -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-bedrock-runtime"
+      constructor: BedrockRuntimeClient
+      callPattern: send
+      argNew:
+        index: 0
+        name: [InvokeModelCommand, InvokeModelWithResponseStreamCommand, ConverseCommand, ConverseStreamCommand]
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # Aggregated client: const br = new BedrockRuntime({}); await br.converse({ modelId, messages })
+  - id: aws-bedrock-runtime-aggregated
+    description: "Aggregated BedrockRuntime client: invokeModel / invokeModelWithResponseStream / converse / converseStream"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-bedrock-runtime"
+      constructor: BedrockRuntime
+      callPattern: "invokeModel|invokeModelWithResponseStream|converse|converseStream"
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # ------------------------------------------------------------------ identity
+  - id: auth0-client
+    description: "auth0 node SDK: new ManagementClient(...) / new AuthenticationClient(...) then client.users.getAll(...), client.oauth.passwordGrant(...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: auth0
+      constructor: [ManagementClient, AuthenticationClient, UserInfoClient]
+      callPattern: ["*", "*.*"]
+    target:
+      idTemplate: "saas:auth0"
+      label: "Auth0"
+
+  - id: okta-sdk
+    description: "Any @okta/* client construction (new OktaJwtVerifier(...), new okta.Client(...), new OktaAuth(...))"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "@okta/"
+    target:
+      idTemplate: "saas:okta"
+      label: "Okta"
+
+  - id: cognito-idp
+    description: "Amazon Cognito user pools: new CognitoIdentityProviderClient(...).send(new InitiateAuthCommand(...))"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-cognito-identity-provider"
+      constructor: CognitoIdentityProviderClient
+      callPattern: send
+    target:
+      idTemplate: "saas:cognito"
+      label: "Amazon Cognito"
+
+  # Supabase Auth: const supabase = createClient(url, key); supabase.auth.signInWithPassword(...),
+  # supabase.auth.admin.listUsers(). Tables (.from) are in data.yaml; storage/functions in cloud-telemetry.yaml.
+  - id: supabase-auth
+    description: "supabase-js auth: supabase.auth.* / supabase.auth.admin.* -> saas:supabase-auth"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: ["@supabase/supabase-js", "@supabase/ssr"]
+      constructor: [createClient, createServerClient, createBrowserClient, SupabaseClient]
+      callPattern: ["auth.*", "auth.*.*"]
+    target:
+      idTemplate: "saas:supabase-auth"
+      label: "Supabase Auth"
+
+  # ------------------------------------------------------------------ firebase-admin
+  # Namespaced API: admin.auth().verifyIdToken(...) -> the inner `admin.auth()` call has calleePath ["auth"].
+  - id: firebase-auth-messaging-ns
+    description: "firebase-admin namespaced auth/messaging: admin.auth(), admin.messaging()"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: firebase-admin
+      callPattern: ["auth|messaging", "auth|messaging.*"]
+    target:
+      idTemplate: "saas:firebase"
+      label: "Firebase (Auth / FCM)"
+
+  # Modular API: import { getAuth } from "firebase-admin/auth"; getAuth().verifyIdToken(...)
+  - id: firebase-auth-messaging-modular
+    description: "firebase-admin modular auth/messaging: getAuth(), getMessaging() and calls on their results"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: ["firebase-admin/auth", "firebase-admin/messaging"]
+      callPattern: "**"
+    target:
+      idTemplate: "saas:firebase"
+      label: "Firebase (Auth / FCM)"
+
+  # Firestore: admin.firestore().collection("orders") / getFirestore().collection("orders") / db.collection("orders").
+  # Only the collection() call carries the name, so read vs write cannot be told apart -> `queries`.
+  # Gap: db.doc("orders/123") and collectionGroup() are not covered.
+  - id: firestore-collection
+    description: "Firestore collection access: *.collection(\"name\") -> db:firestore:<name>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: ["firebase-admin", "@google-cloud/firestore"]
+      callPattern: "**.collection"
+    capture:
+      collection: "arg0|lower"
+    target:
+      idTemplate: "db:firestore:{collection}"
+      label: "Firestore {collection}"
+
+  # ================================================================== GCP / Google AI (import-level dependencies)
+  # Static ids: project/instance/database names come from runtime config, not source.
+
+  - id: google-generative-ai-ts
+    description: "@google/generative-ai (legacy Gemini SDK) import"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["@google/generative-ai"]
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"

@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package billing;
+
+option go_package = "github.com/acme/go-billing/gen/billing";
+
+service Billing {
+  rpc Charge (ChargeRequest) returns (ChargeReply);
+}
+
+message ChargeRequest {
+  string order_id = 1;
+  int64 amount_cents = 2;
+}
+
+message ChargeReply {
+  string payment_id = 1;
+}

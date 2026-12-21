@@ -1,0 +1,27 @@
+syntax = "proto3";
+package shop;
+
+service Cart {
+  rpc AddItem (AddItemRequest) returns (Empty) {}
+  rpc GetCart (GetCartRequest) returns (CartView) {}
+  rpc EmptyCart (EmptyCartRequest) returns (Empty) {}
+}
+service Catalog {
+  rpc ListProducts (Empty) returns (Products) {}
+  rpc GetProduct (GetProductRequest) returns (Product) {}
+}
+service Currency {
+  rpc Convert (ConvertRequest) returns (Money) {}
+}
+service Email {
+  rpc SendConfirmation (SendRequest) returns (Empty) {}
+}
+service Recommend {
+  rpc ListRecommendations (RecRequest) returns (RecResponse) {}
+}
+service Ads {
+  rpc GetAds (AdRequest) returns (AdResponse) {}
+}
+service Checkout {
+  rpc PlaceOrder (PlaceOrderRequest) returns (PlaceOrderResponse) {}
+}

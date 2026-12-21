@@ -1,0 +1,370 @@
+# Built-in rule pack: Rust data / cloud / messaging / SaaS crates.
+#
+# Facts come from the Rust tree-sitter extractor (src/extractors/languages/rust.ts):
+#   - importPrefix matches the CRATE name as written in code (`sqlx`, `redis`, `mongodb`, `aws_sdk_s3`,
+#     `async_openai`; Cargo `-` becomes `_`).
+#   - calls rooted at an import / crate path have the path after the crate as calleePath
+#     (`sqlx::query("..")` -> ["query"]); macros are calls too (`sqlx::query!("..")` -> ["query"]).
+#     Rules on such calls carry no `constructor` (the binding is the import itself).
+#   - a binding created by `crate::Type::f(..)` / `Type::f(..)` has ctorName = Type (`redis::Client::open`
+#     -> Client, `aws_sdk_s3::Client::new(&cfg)` -> Client); values derived from it (`client.get_connection()`)
+#     inherit it; params / fields typed `T`, `&T`, `Arc<T>`, `web::Data<T>`, `State<T>` have ctorName T.
+#   - aws-sdk-rust fluent builders are one call fact per chained call sharing the chain's start
+#     location: rules match the outermost call (`outermost: true`) and read the setter argument with a
+#     chain capture (`arg0@bucket`).
+#
+# Canonical ids (same as the TS / Go packs): db:sql:<table> (lower-cased), db:redis, queue:redis:<channel>,
+# db:mongo:<collection> (lower-cased), cloud:s3:<bucket>, queue:sqs:<queue>, queue:sns:<topic>,
+# db:dynamodb:<table>, cloud:lambda:<fn>, queue:kinesis:<stream>, queue:firehose:<stream>, saas:openai.
+#
+# Known gaps:
+# - sqlx read vs write is decided by the leading verb of a literal statement (argLiteral); `query_as!`
+#   / `query_as_unchecked!` put the SQL in arg1 (separate rules).
+# - diesel's typed DSL (`users::table.filter(..)`) is not modelled.
+# - async-openai with `AzureConfig` is reported as saas:openai (the config type is not visible to rules).
+pack: rust
+version: "1.0.0"
+description: Rust sqlx, redis-rs, mongodb, aws-sdk-rust (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose), async-openai.
+languages: [rs]
+rules:
+  # ================================================================== sqlx
+  - id: sqlx-read
+    description: "sqlx::query(\"SELECT .. FROM users\") / query!(..) / query_as::<_, T>(..) / query_scalar -> reads db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: sqlx
+      callPattern: "query|query_as|query_scalar|query_unchecked|query_as_unchecked|query_scalar_unchecked|query_with"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlx-write
+    description: "sqlx::query(\"INSERT INTO users ..\") / query!(..) -> writes db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: sqlx
+      callPattern: "query|query_as|query_scalar|query_unchecked|query_as_unchecked|query_scalar_unchecked|query_with"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlx-read-as
+    description: "sqlx::query_as!(User, \"SELECT .. FROM users\") -> reads db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: sqlx
+      callPattern: "query_as|query_as_unchecked"
+      argLiteral: { index: 1, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlx-write-as
+    description: "sqlx::query_as!(User, \"INSERT INTO users .. RETURNING *\") -> writes db:sql:users"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: sqlx
+      callPattern: "query_as|query_as_unchecked"
+      argLiteral: { index: 1, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== redis-rs
+  - id: redis-command
+    description: "redis-rs con.get|set|hset|..(..) on a value derived from redis::Client -> db:redis (pub/sub + streams excluded)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: redis
+      constructor: [Client, ClusterClient, Connection, MultiplexedConnection, ConnectionManager, ClusterConnection]
+      callPattern: "*"
+      notCallPattern: "publish|subscribe|psubscribe|xadd|xadd_map|xadd_maxlen|xread|xread_options|xgroup_create|xgroup_create_mkstream|as_pubsub|get_async_pubsub|into_pubsub|on_message"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  - id: redis-cmd
+    description: "redis::cmd(\"SET\").arg(..).query(&mut con) -> db:redis"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: redis
+      callPattern: "cmd"
+      argLiteral: { index: 0, pattern: "^(?!(?:PUBLISH|SUBSCRIBE|PSUBSCRIBE|XADD|XREAD|XREADGROUP)$)" }
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  - id: redis-publish
+    description: "redis-rs con.publish(\"channel\", msg) / xadd(\"stream\", ..) -> publishes queue:redis:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: redis
+      constructor: [Client, ClusterClient, Connection, MultiplexedConnection, ConnectionManager, ClusterConnection]
+      callPattern: "publish|xadd|xadd_map|xadd_maxlen"
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: redis-subscribe
+    description: "redis-rs pubsub.subscribe(\"channel\") / psubscribe -> queue:redis:<channel> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: redis
+      constructor: [Client, ClusterClient, Connection, MultiplexedConnection, ConnectionManager, ClusterConnection, PubSub]
+      callPattern: "subscribe|psubscribe"
+      argLiteral: { index: 0 }
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  # ================================================================== mongodb
+  - id: mongodb-collection
+    description: "mongodb client.database(\"x\").collection::<T>(\"users\") -> db:mongo:users"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: mongodb
+      constructor: [Client, Database]
+      callPattern: "**.collection|collection_with_options"
+    capture:
+      collection: "arg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  # ================================================================== aws-sdk-rust: S3
+  - id: aws-s3-write
+    description: "aws_sdk_s3 client.put_object().bucket(\"b\")..send() -> writes cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_s3
+      constructor: Client
+      callPattern: "put_object|copy_object|delete_object|delete_objects|create_multipart_upload|upload_part|complete_multipart_upload.**"
+      outermost: true
+    capture:
+      bucket: "arg0@bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-read
+    description: "aws_sdk_s3 client.get_object().bucket(\"b\")..send() -> reads cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_s3
+      constructor: Client
+      callPattern: "get_object|head_object|list_objects|list_objects_v2|head_bucket|get_object_attributes.**"
+      outermost: true
+    capture:
+      bucket: "arg0@bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  # ================================================================== aws-sdk-rust: SQS / SNS
+  - id: aws-sqs-send
+    description: "aws_sdk_sqs client.send_message().queue_url(url)..send() -> publishes queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_sqs
+      constructor: Client
+      callPattern: "send_message|send_message_batch.**"
+      outermost: true
+    capture:
+      queue: "arg0@queue_url|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sqs-receive
+    description: "aws_sdk_sqs client.receive_message().queue_url(url)..send() -> consumes queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: aws_sdk_sqs
+      constructor: Client
+      callPattern: "receive_message.**"
+      outermost: true
+    capture:
+      queue: "arg0@queue_url|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sns-publish
+    description: "aws_sdk_sns client.publish().topic_arn(arn)..send() -> publishes queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_sns
+      constructor: Client
+      callPattern: "publish|publish_batch.**"
+      outermost: true
+    capture:
+      topic: "arg0@topic_arn|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  # ================================================================== aws-sdk-rust: DynamoDB
+  - id: dynamodb-read
+    description: "aws_sdk_dynamodb client.get_item|query|scan().table_name(\"t\")..send() -> reads db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_dynamodb
+      constructor: Client
+      callPattern: "get_item|query|scan|describe_table.**"
+      outermost: true
+    capture:
+      table: "arg0@table_name|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-write
+    description: "aws_sdk_dynamodb client.put_item|update_item|delete_item().table_name(\"t\")..send() -> writes db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_dynamodb
+      constructor: Client
+      callPattern: "put_item|update_item|delete_item.**"
+      outermost: true
+    capture:
+      table: "arg0@table_name|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  # ================================================================== aws-sdk-rust: Lambda / Kinesis / Firehose
+  - id: aws-lambda-invoke
+    description: "aws_sdk_lambda client.invoke().function_name(\"f\")..send() -> cloud:lambda:<fn>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_lambda
+      constructor: Client
+      callPattern: "invoke|invoke_with_response_stream.**"
+      outermost: true
+    capture:
+      fn: "arg0@function_name"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      fallbackIdTemplate: "cloud:lambda"
+      label: "Lambda {fn}"
+
+  - id: aws-kinesis-put
+    description: "aws_sdk_kinesis client.put_record|put_records().stream_name(\"s\")..send() -> publishes queue:kinesis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_kinesis
+      constructor: Client
+      callPattern: "put_record|put_records.**"
+      outermost: true
+    capture:
+      stream: "arg0@stream_name"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      label: "Kinesis {stream}"
+
+  - id: aws-firehose-put
+    description: "aws_sdk_firehose client.put_record|put_record_batch().delivery_stream_name(\"s\")..send() -> publishes queue:firehose:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_firehose
+      constructor: Client
+      callPattern: "put_record|put_record_batch.**"
+      outermost: true
+    capture:
+      stream: "arg0@delivery_stream_name"
+    target:
+      idTemplate: "queue:firehose:{stream}"
+      label: "Firehose {stream}"
+
+  # ================================================================== async-openai
+  - id: async-openai-api
+    description: "async-openai client.chat().create(req) / embeddings() / responses() / images() / audio() / moderations() -> saas:openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: async_openai
+      constructor: Client
+      callPattern:
+        - "chat|completions|embeddings|responses|moderations|files|batches.create|create_stream"
+        - "images.create|create_edit|create_variation|generate"
+        - "audio.**.create|transcribe|translate|speech"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"

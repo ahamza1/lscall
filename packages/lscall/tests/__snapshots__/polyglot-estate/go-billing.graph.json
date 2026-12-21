@@ -1,0 +1,350 @@
+{
+  "edgesById": {
+    "grpc:billing.Billing/Charge|rpc_call|service:go-billing": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "grpc:billing.Billing/Charge|rpc_call|service:go-billing",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "main.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 7,
+          "file": "proto/billing.proto",
+          "line": 8,
+          "repo": "go-billing"
+        }
+      ],
+      "source": "grpc:billing.Billing/Charge",
+      "target": "service:go-billing"
+    },
+    "http:GET:/billing/charges/{id}|http_call|service:go-billing": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/billing/charges/{id}|http_call|service:go-billing",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 34,
+          "repo": "go-billing"
+        }
+      ],
+      "source": "http:GET:/billing/charges/{id}",
+      "target": "service:go-billing"
+    },
+    "http:POST:/billing/charges|http_call|service:go-billing": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/billing/charges|http_call|service:go-billing",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 33,
+          "repo": "go-billing"
+        }
+      ],
+      "source": "http:POST:/billing/charges",
+      "target": "service:go-billing"
+    },
+    "kafka:orders.created|consumes|service:go-billing": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:go-billing",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 12,
+          "file": "internal/events/events.go",
+          "line": 19,
+          "repo": "go-billing"
+        }
+      ],
+      "source": "kafka:orders.created",
+      "target": "service:go-billing"
+    },
+    "service:go-billing|publishes|kafka:payments.settled": {
+      "ambiguityReason": "topic resolved via const settledTopic",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:go-billing|publishes|kafka:payments.settled",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 36,
+          "file": "internal/events/events.go",
+          "line": 44,
+          "repo": "go-billing"
+        }
+      ],
+      "source": "service:go-billing",
+      "target": "kafka:payments.settled"
+    },
+    "service:go-billing|reads_from|db:sql:payments": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:go-billing|reads_from|db:sql:payments",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 30,
+          "repo": "go-billing"
+        }
+      ],
+      "rule": "go/sql-read-context",
+      "source": "service:go-billing",
+      "target": "db:sql:payments"
+    },
+    "service:go-billing|writes_to|db:sql:payments": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:go-billing|writes_to|db:sql:payments",
+      "kind": "writes_to",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 24,
+          "repo": "go-billing"
+        }
+      ],
+      "rule": "go/sql-write-context",
+      "source": "service:go-billing",
+      "target": "db:sql:payments"
+    }
+  },
+  "incomingById": {
+    "db:sql:payments": [
+      "service:go-billing|reads_from|db:sql:payments",
+      "service:go-billing|writes_to|db:sql:payments"
+    ],
+    "grpc:billing.Billing/Charge": [],
+    "http:GET:/billing/charges/{id}": [],
+    "http:POST:/billing/charges": [],
+    "kafka:orders.created": [],
+    "kafka:payments.settled": [
+      "service:go-billing|publishes|kafka:payments.settled"
+    ],
+    "service:go-billing": [
+      "grpc:billing.Billing/Charge|rpc_call|service:go-billing",
+      "http:GET:/billing/charges/{id}|http_call|service:go-billing",
+      "http:POST:/billing/charges|http_call|service:go-billing",
+      "kafka:orders.created|consumes|service:go-billing"
+    ]
+  },
+  "meta": {
+    "contentDigest": "6dc934995242cc6b3ad98fcc85cce373507fab35164190f795399dceb7d163c7",
+    "coverage": {
+      "filesScanned": 5,
+      "unresolvedCount": 0
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "languages": [
+      "go"
+    ],
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "db:sql:payments": {
+      "confidence": "exact",
+      "id": "db:sql:payments",
+      "kind": "table",
+      "label": "SQL payments",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 24,
+          "repo": "go-billing"
+        },
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 30,
+          "repo": "go-billing"
+        }
+      ],
+      "meta": {
+        "rule": "go/sql-write-context"
+      },
+      "service": "sql"
+    },
+    "grpc:billing.Billing/Charge": {
+      "confidence": "exact",
+      "id": "grpc:billing.Billing/Charge",
+      "kind": "rpc",
+      "label": "billing.Billing/Charge",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "main.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 7,
+          "file": "proto/billing.proto",
+          "line": 8,
+          "repo": "go-billing"
+        }
+      ],
+      "service": "go-billing"
+    },
+    "http:GET:/billing/charges/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/billing/charges/{id}",
+      "kind": "route",
+      "label": "GET /billing/charges/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 34,
+          "repo": "go-billing"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "go-billing"
+    },
+    "http:POST:/billing/charges": {
+      "confidence": "exact",
+      "id": "http:POST:/billing/charges",
+      "kind": "route",
+      "label": "POST /billing/charges",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 33,
+          "repo": "go-billing"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "go-billing"
+    },
+    "kafka:orders.created": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "layer": "messaging",
+      "locations": [],
+      "service": "kafka"
+    },
+    "kafka:payments.settled": {
+      "confidence": "inferred",
+      "groupKey": "kafka",
+      "id": "kafka:payments.settled",
+      "kind": "queue",
+      "label": "payments.settled",
+      "layer": "messaging",
+      "locations": [],
+      "service": "kafka"
+    },
+    "service:go-billing": {
+      "confidence": "exact",
+      "id": "service:go-billing",
+      "kind": "service",
+      "label": "go-billing",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 12,
+          "file": "internal/events/events.go",
+          "line": 19,
+          "repo": "go-billing"
+        },
+        {
+          "column": 36,
+          "file": "internal/events/events.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 24,
+          "repo": "go-billing"
+        },
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 30,
+          "repo": "go-billing"
+        },
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 33,
+          "repo": "go-billing"
+        },
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 34,
+          "repo": "go-billing"
+        },
+        {
+          "column": 2,
+          "file": "main.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 7,
+          "file": "proto/billing.proto",
+          "line": 8,
+          "repo": "go-billing"
+        }
+      ],
+      "service": "go-billing"
+    }
+  },
+  "outgoingById": {
+    "db:sql:payments": [],
+    "grpc:billing.Billing/Charge": [
+      "grpc:billing.Billing/Charge|rpc_call|service:go-billing"
+    ],
+    "http:GET:/billing/charges/{id}": [
+      "http:GET:/billing/charges/{id}|http_call|service:go-billing"
+    ],
+    "http:POST:/billing/charges": [
+      "http:POST:/billing/charges|http_call|service:go-billing"
+    ],
+    "kafka:orders.created": [
+      "kafka:orders.created|consumes|service:go-billing"
+    ],
+    "kafka:payments.settled": [],
+    "service:go-billing": [
+      "service:go-billing|publishes|kafka:payments.settled",
+      "service:go-billing|reads_from|db:sql:payments",
+      "service:go-billing|writes_to|db:sql:payments"
+    ]
+  }
+}

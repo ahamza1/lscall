@@ -1,0 +1,421 @@
+{
+  "edgesById": {
+    "http:GET:/orders/{id}|http_call|service:py-orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/orders/{id}|http_call|service:py-orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 34,
+          "repo": "py-orders"
+        }
+      ],
+      "source": "http:GET:/orders/{id}",
+      "target": "service:py-orders"
+    },
+    "http:POST:/orders|http_call|service:py-orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/orders|http_call|service:py-orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 20,
+          "repo": "py-orders"
+        }
+      ],
+      "source": "http:POST:/orders",
+      "target": "service:py-orders"
+    },
+    "queue:celery:send_receipt|consumes|service:py-orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "queue:celery:send_receipt|consumes|service:py-orders",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/tasks.py",
+          "line": 8,
+          "repo": "py-orders"
+        }
+      ],
+      "source": "queue:celery:send_receipt",
+      "target": "service:py-orders"
+    },
+    "service:py-orders|http_call|http:POST:/billing/charges": {
+      "ambiguityReason": "env BILLING_URL from .env.example",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:py-orders|http_call|http:POST:/billing/charges",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 22,
+          "file": "app/billing.py",
+          "line": 8,
+          "repo": "py-orders"
+        }
+      ],
+      "resolvedFrom": [
+        ".env.example:1"
+      ],
+      "source": "service:py-orders",
+      "target": "http:POST:/billing/charges"
+    },
+    "service:py-orders|http_call|saas:stripe": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|http_call|saas:stripe",
+      "kind": "http_call",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 27,
+          "repo": "py-orders"
+        }
+      ],
+      "rule": "python/stripe-python",
+      "source": "service:py-orders",
+      "target": "saas:stripe"
+    },
+    "service:py-orders|publishes|kafka:orders.created": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|publishes|kafka:orders.created",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/events.py",
+          "line": 13,
+          "repo": "py-orders"
+        }
+      ],
+      "source": "service:py-orders",
+      "target": "kafka:orders.created"
+    },
+    "service:py-orders|publishes|queue:celery:send_receipt": {
+      "ambiguityReason": "celery task name assumed to be the function name (send_receipt imported from .tasks)",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:py-orders|publishes|queue:celery:send_receipt",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 30,
+          "repo": "py-orders"
+        }
+      ],
+      "source": "service:py-orders",
+      "target": "queue:celery:send_receipt"
+    },
+    "service:py-orders|queries|db:sql:orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|queries|db:sql:orders",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/models.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "rule": "python/sqlalchemy-model",
+      "source": "service:py-orders",
+      "target": "db:sql:orders"
+    },
+    "service:py-orders|writes_to|cloud:s3:order-receipts": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|writes_to|cloud:s3:order-receipts",
+      "kind": "writes_to",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/tasks.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "rule": "python/boto3-s3-write",
+      "source": "service:py-orders",
+      "target": "cloud:s3:order-receipts"
+    }
+  },
+  "incomingById": {
+    "cloud:s3:order-receipts": [
+      "service:py-orders|writes_to|cloud:s3:order-receipts"
+    ],
+    "db:sql:orders": [
+      "service:py-orders|queries|db:sql:orders"
+    ],
+    "http:GET:/orders/{id}": [],
+    "http:POST:/billing/charges": [
+      "service:py-orders|http_call|http:POST:/billing/charges"
+    ],
+    "http:POST:/orders": [],
+    "kafka:orders.created": [
+      "service:py-orders|publishes|kafka:orders.created"
+    ],
+    "queue:celery:send_receipt": [
+      "service:py-orders|publishes|queue:celery:send_receipt"
+    ],
+    "saas:stripe": [
+      "service:py-orders|http_call|saas:stripe"
+    ],
+    "service:py-orders": [
+      "http:GET:/orders/{id}|http_call|service:py-orders",
+      "http:POST:/orders|http_call|service:py-orders",
+      "queue:celery:send_receipt|consumes|service:py-orders"
+    ]
+  },
+  "meta": {
+    "contentDigest": "bbd1743398d0d44d184bcd068cdacf0f99068977139fc3c2e0f0522073977e16",
+    "coverage": {
+      "filesScanned": 6,
+      "unresolvedCount": 0
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "languages": [
+      "py"
+    ],
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "cloud:s3:order-receipts": {
+      "confidence": "exact",
+      "id": "cloud:s3:order-receipts",
+      "kind": "cloud_resource",
+      "label": "S3 order-receipts",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/tasks.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "rule": "python/boto3-s3-write"
+      },
+      "service": "s3"
+    },
+    "db:sql:orders": {
+      "confidence": "exact",
+      "id": "db:sql:orders",
+      "kind": "table",
+      "label": "SQL orders",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/models.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "rule": "python/sqlalchemy-model"
+      },
+      "service": "sql"
+    },
+    "http:GET:/orders/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/orders/{id}",
+      "kind": "route",
+      "label": "GET /orders/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 34,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "py-orders"
+    },
+    "http:POST:/billing/charges": {
+      "confidence": "inferred",
+      "id": "http:POST:/billing/charges",
+      "kind": "route",
+      "label": "POST /billing/charges",
+      "layer": "domain",
+      "locations": [],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "unknown"
+    },
+    "http:POST:/orders": {
+      "confidence": "exact",
+      "id": "http:POST:/orders",
+      "kind": "route",
+      "label": "POST /orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 20,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "py-orders"
+    },
+    "kafka:orders.created": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "layer": "messaging",
+      "locations": [],
+      "service": "kafka"
+    },
+    "queue:celery:send_receipt": {
+      "confidence": "exact",
+      "id": "queue:celery:send_receipt",
+      "kind": "queue",
+      "label": "send_receipt",
+      "layer": "messaging",
+      "locations": [],
+      "service": "celery"
+    },
+    "saas:stripe": {
+      "confidence": "exact",
+      "id": "saas:stripe",
+      "kind": "external_api",
+      "label": "Stripe API",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 27,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "rule": "python/stripe-python"
+      },
+      "service": "stripe"
+    },
+    "service:py-orders": {
+      "confidence": "exact",
+      "id": "service:py-orders",
+      "kind": "service",
+      "label": "py-orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 22,
+          "file": "app/billing.py",
+          "line": 8,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/events.py",
+          "line": 13,
+          "repo": "py-orders"
+        },
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 20,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 27,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 30,
+          "repo": "py-orders"
+        },
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 34,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/models.py",
+          "line": 10,
+          "repo": "py-orders"
+        },
+        {
+          "column": 1,
+          "file": "app/tasks.py",
+          "line": 8,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/tasks.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "service": "py-orders"
+    }
+  },
+  "outgoingById": {
+    "cloud:s3:order-receipts": [],
+    "db:sql:orders": [],
+    "http:GET:/orders/{id}": [
+      "http:GET:/orders/{id}|http_call|service:py-orders"
+    ],
+    "http:POST:/billing/charges": [],
+    "http:POST:/orders": [
+      "http:POST:/orders|http_call|service:py-orders"
+    ],
+    "kafka:orders.created": [],
+    "queue:celery:send_receipt": [
+      "queue:celery:send_receipt|consumes|service:py-orders"
+    ],
+    "saas:stripe": [],
+    "service:py-orders": [
+      "service:py-orders|http_call|http:POST:/billing/charges",
+      "service:py-orders|http_call|saas:stripe",
+      "service:py-orders|publishes|kafka:orders.created",
+      "service:py-orders|publishes|queue:celery:send_receipt",
+      "service:py-orders|queries|db:sql:orders",
+      "service:py-orders|writes_to|cloud:s3:order-receipts"
+    ]
+  }
+}

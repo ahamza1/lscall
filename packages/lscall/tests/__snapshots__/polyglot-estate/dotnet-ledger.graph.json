@@ -1,0 +1,310 @@
+{
+  "edgesById": {
+    "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 6,
+          "file": "Controllers/LedgerController.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "source": "http:GET:/api/ledger/{id}",
+      "target": "service:dotnet-ledger"
+    },
+    "http:POST:/ledger/entries|http_call|service:dotnet-ledger": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/ledger/entries|http_call|service:dotnet-ledger",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "Program.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "source": "http:POST:/ledger/entries",
+      "target": "service:dotnet-ledger"
+    },
+    "kafka:payments.settled|consumes|service:dotnet-ledger": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:payments.settled|consumes|service:dotnet-ledger",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 9,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 26,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "source": "kafka:payments.settled",
+      "target": "service:dotnet-ledger"
+    },
+    "service:dotnet-ledger|http_call|http:POST:/notifications": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:dotnet-ledger|http_call|http:POST:/notifications",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "Clients/NotifyClient.cs",
+          "line": 17,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "resolvedFrom": [
+        ".env.example:1"
+      ],
+      "source": "service:dotnet-ledger",
+      "target": "http:POST:/notifications"
+    },
+    "service:dotnet-ledger|reads_from|db:sql:ledger_entries": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:dotnet-ledger|reads_from|db:sql:ledger_entries",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 27,
+          "file": "Controllers/LedgerController.cs",
+          "line": 21,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "rule": "dotnet/efcore-read",
+      "source": "service:dotnet-ledger",
+      "target": "db:sql:ledger_entries"
+    },
+    "service:dotnet-ledger|writes_to|db:sql:ledger_entries": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "service:dotnet-ledger|writes_to|db:sql:ledger_entries",
+      "kind": "writes_to",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 13,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 32,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 5,
+          "file": "Program.cs",
+          "line": 20,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "rule": "dotnet/efcore-write",
+      "source": "service:dotnet-ledger",
+      "target": "db:sql:ledger_entries"
+    }
+  },
+  "incomingById": {
+    "db:sql:ledger_entries": [
+      "service:dotnet-ledger|reads_from|db:sql:ledger_entries",
+      "service:dotnet-ledger|writes_to|db:sql:ledger_entries"
+    ],
+    "http:GET:/api/ledger/{id}": [],
+    "http:POST:/ledger/entries": [],
+    "http:POST:/notifications": [
+      "service:dotnet-ledger|http_call|http:POST:/notifications"
+    ],
+    "kafka:payments.settled": [],
+    "service:dotnet-ledger": [
+      "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger",
+      "http:POST:/ledger/entries|http_call|service:dotnet-ledger",
+      "kafka:payments.settled|consumes|service:dotnet-ledger"
+    ]
+  },
+  "meta": {
+    "contentDigest": "ab6dfd90d4c1e95d9211d8c38e0873538c4ce5d92327f5eaadb8ad562ff6ecfb",
+    "coverage": {
+      "filesScanned": 6,
+      "unresolvedCount": 0
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "languages": [
+      "cs"
+    ],
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "db:sql:ledger_entries": {
+      "confidence": "exact",
+      "id": "db:sql:ledger_entries",
+      "kind": "table",
+      "label": "SQL ledger_entries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 27,
+          "file": "Controllers/LedgerController.cs",
+          "line": 21,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 13,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 32,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 5,
+          "file": "Program.cs",
+          "line": 20,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "meta": {
+        "rule": "dotnet/efcore-read"
+      },
+      "service": "sql"
+    },
+    "http:GET:/api/ledger/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/api/ledger/{id}",
+      "kind": "route",
+      "label": "GET /api/ledger/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 6,
+          "file": "Controllers/LedgerController.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "dotnet-ledger"
+    },
+    "http:POST:/ledger/entries": {
+      "confidence": "exact",
+      "id": "http:POST:/ledger/entries",
+      "kind": "route",
+      "label": "POST /ledger/entries",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "Program.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "dotnet-ledger"
+    },
+    "http:POST:/notifications": {
+      "confidence": "exact",
+      "id": "http:POST:/notifications",
+      "kind": "route",
+      "label": "POST /notifications",
+      "layer": "domain",
+      "locations": [],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "unknown"
+    },
+    "kafka:payments.settled": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:payments.settled",
+      "kind": "queue",
+      "label": "payments.settled",
+      "layer": "messaging",
+      "locations": [],
+      "service": "kafka"
+    },
+    "service:dotnet-ledger": {
+      "confidence": "exact",
+      "id": "service:dotnet-ledger",
+      "kind": "service",
+      "label": "dotnet-ledger",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "Clients/NotifyClient.cs",
+          "line": 17,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 6,
+          "file": "Controllers/LedgerController.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 27,
+          "file": "Controllers/LedgerController.cs",
+          "line": 21,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 9,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 26,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 13,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 32,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 1,
+          "file": "Program.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 5,
+          "file": "Program.cs",
+          "line": 20,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "service": "dotnet-ledger"
+    }
+  },
+  "outgoingById": {
+    "db:sql:ledger_entries": [],
+    "http:GET:/api/ledger/{id}": [
+      "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger"
+    ],
+    "http:POST:/ledger/entries": [
+      "http:POST:/ledger/entries|http_call|service:dotnet-ledger"
+    ],
+    "http:POST:/notifications": [],
+    "kafka:payments.settled": [
+      "kafka:payments.settled|consumes|service:dotnet-ledger"
+    ],
+    "service:dotnet-ledger": [
+      "service:dotnet-ledger|http_call|http:POST:/notifications",
+      "service:dotnet-ledger|reads_from|db:sql:ledger_entries",
+      "service:dotnet-ledger|writes_to|db:sql:ledger_entries"
+    ]
+  }
+}

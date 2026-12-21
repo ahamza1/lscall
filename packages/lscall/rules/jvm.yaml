@@ -1,0 +1,1020 @@
+# Built-in rule pack: JVM (Java + Kotlin) SDK usage — Phase 3 (M3).
+#
+# Facts come from the tree-sitter JVM extractor (src/extractors/languages/jvm.ts):
+#   - `module` is the Java/Kotlin PACKAGE of the import (`import org.springframework.jdbc.core.JdbcTemplate`
+#     -> module "org.springframework.jdbc.core"), so prefixes use a trailing `*` to cover sub-packages.
+#   - Typed fields / constructor params / locals bind with `constructor` = the declared type's simple
+#     name (`private final JdbcTemplate jdbc;`, Kotlin `private val jdbc: JdbcTemplate`).
+#   - AWS SDK v2 builder arguments (`PutObjectRequest.builder().bucket("x").build()` or a
+#     `b -> b.bucket("x")` lambda) are exposed as keyword args, captured with `kwarg:<setter>`.
+#   - Synthetic facts: each JPA `@Entity` class is a creation `{ constructor: Entity, arg0: <table> }`
+#     (@Table(name) > @Entity(name) > class name); Spring Data repository fields/params bind with
+#     `constructor: JpaRepository|CrudRepository|...` and `ctorArg0` = the entity's table.
+#
+# Framework semantics that the rule grammar cannot express (Spring routes, @KafkaListener,
+# KafkaTemplate, RestTemplate/WebClient/RestClient/Feign, gRPC stubs/servers, @SqsListener,
+# @RabbitListener, @JmsListener, RabbitTemplate/AmqpTemplate, JmsTemplate/JmsClient, Redis pub/sub + streams)
+# are emitted by jvm.ts as semantic facts, NOT here.
+#
+# Synthetic kwargs from jvm.ts used below:
+#   - builder setters, also nested (`PutEventsRequest.builder().entries(e -> e.eventBusName("b"))` -> kwarg:eventBusName);
+#   - resource accessors: `db.getCollection("users")` -> kwarg:collection (bound or chained), DynamoDB enhanced
+#     `client.table("t", schema)` -> kwarg:table, `blobService.getBlobContainerClient("c")` -> kwarg:container;
+#   - MongoTemplate: kwarg:collection = the collection-name argument, else the entity class's @Document collection;
+#   - `TopicName.of(p, "t")` / `ProjectSubscriptionName.of(p, "s")` arguments -> kwarg:topic / kwarg:subscription;
+#   - `new XBuilder()...a(1)...buildClient()` chains are creations (on: new) of the built client (`SecretClient`,
+#     `ServiceBusSenderClient`, ...) with the setters as kwargs.
+#
+# Canonical ids (mirror the TS packs): db:sql:<table> (lower-cased), db:redis, db:mongo:<collection>,
+# db:dynamodb:<table>, cloud:s3:<bucket> (bucket as written), queue:sqs|sns|pubsub|servicebus|rabbitmq|redis|
+# kinesis|firehose|eventbridge:<name>, cloud:lambda:<fn>, cloud:secretsmanager:<id>, cloud:azureblob:<c>,
+# cloud:keyvault:<secret>, saas:stripe|openai|anthropic|gemini|bedrock|azure-openai.
+#
+# Known grammar gaps:
+# - JPQL (`em.createQuery("SELECT n FROM Notification n")`) names entities, not tables: not modelled.
+# - Spring Data derived queries are all `queries` edges (reads vs writes are not split).
+# - Kotlin AWS SDK DSL (`s3.putObject { bucket = "x" }`) is not modelled.
+pack: jvm
+version: "1.0.0"
+description: JPA / Spring Data, JdbcTemplate / JDBC, Spring Data Redis, Jedis, MongoDB, AWS SDK v2 (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Spring Cloud AWS, RabbitMQ, GCP Pub/Sub, Azure (Service Bus, Blob, Key Vault, OpenAI), LLM SDKs, Stripe Java.
+languages: [java, kotlin]
+rules:
+  # ================================================================== JPA / Spring Data
+  - id: jpa-entity
+    description: "@Entity [@Table(name = \"x\")] class X -> service queries db:sql:<table> (inferred from the mapping alone)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: inferred
+    match:
+      on: new
+      importPrefix: [jakarta.persistence, javax.persistence]
+      constructor: Entity
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: spring-data-repository
+    description: "repository.save|findById|... on `interface XRepository extends JpaRepository<X, ID>` -> db:sql:<X's table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.data*"
+      constructor:
+        - Repository
+        - CrudRepository
+        - ListCrudRepository
+        - PagingAndSortingRepository
+        - ListPagingAndSortingRepository
+        - JpaRepository
+        - JpaRepositoryImplementation
+        - ReactiveCrudRepository
+        - ReactiveSortingRepository
+        - R2dbcRepository
+        - CoroutineCrudRepository
+        - CoroutineSortingRepository
+      callPattern: "*"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: jpa-native-query
+    description: "entityManager.createNativeQuery(\"SELECT ... FROM t\") -> db:sql:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [jakarta.persistence, javax.persistence]
+      constructor: EntityManager
+      callPattern: createNativeQuery
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== JDBC
+  - id: spring-jdbc-template
+    description: "jdbcTemplate.query|update|...(\"SELECT ... FROM t\") -> db:sql:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.jdbc*"
+      constructor: [JdbcTemplate, NamedParameterJdbcTemplate, JdbcOperations, NamedParameterJdbcOperations]
+      callPattern: "query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|update|batchUpdate|execute"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: spring-jdbc-client
+    description: "jdbcClient.sql(\"SELECT ... FROM t\") (Spring 6.1 JdbcClient) -> db:sql:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.jdbc*"
+      constructor: JdbcClient
+      callPattern: sql
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: jdbc-statement
+    description: "java.sql Connection.prepareStatement(sql) / Statement.executeQuery|executeUpdate|execute(sql) -> db:sql:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: java.sql
+      constructor: [Connection, Statement, PreparedStatement]
+      callPattern: "prepareStatement|prepareCall|executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Redis
+  - id: spring-data-redis
+    description: "redisTemplate.opsForValue().set(..) / stringRedisTemplate.delete(..) -> db:redis"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.data.redis*"
+      constructor: [RedisTemplate, StringRedisTemplate, ReactiveRedisTemplate, ReactiveStringRedisTemplate, RedisOperations]
+      callPattern: ["*", "*.*"]
+      # pub/sub + streams are queue:redis:<name> (jvm.ts semantic facts), not the key-value store
+      notCallPattern: ["convertAndSend", "listenToChannel|listenToPattern", "opsForStream", "opsForStream.*"]
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  - id: jedis-command
+    description: "jedis.get|set|...(..) -> db:redis"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "redis.clients.jedis*"
+      constructor: [Jedis, JedisPooled, JedisCluster, UnifiedJedis]
+      callPattern: "*"
+      # pub/sub + streams are queue:redis:<name> (jvm.ts semantic facts), not the key-value store
+      notCallPattern: "publish|subscribe|psubscribe|xadd|xread|xreadGroup|xreadAsMap|xreadGroupAsMap"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  # ================================================================== AWS SDK v2: S3
+  - id: aws-sdk2-s3-write
+    description: "s3.putObject(PutObjectRequest.builder().bucket(\"b\")...build(), body) -> cloud:s3:<b>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.s3*"
+      constructor: [S3Client, S3AsyncClient]
+      callPattern: "putObject|copyObject|deleteObject|deleteObjects|createMultipartUpload|uploadPart|completeMultipartUpload|putObjectTagging"
+    capture:
+      bucket: "kwarg:bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-sdk2-s3-read
+    description: "s3.getObject|headObject|listObjectsV2(...builder().bucket(\"b\")...) -> cloud:s3:<b>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.s3*"
+      constructor: [S3Client, S3AsyncClient]
+      callPattern: "getObject|getObjectAsBytes|headObject|listObjects|listObjectsV2|headBucket|getObjectTagging"
+    capture:
+      bucket: "kwarg:bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: spring-cloud-aws-s3-template
+    description: "s3Template.upload|store|download|read(\"bucket\", key, ...) -> cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "io.awspring.cloud.s3*"
+      constructor: S3Template
+      callPattern: "upload|store|deleteObject|download|read|createBucket"
+      argLiteral: { index: 0 }
+    capture:
+      bucket: "arg0"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      label: "S3 {bucket}"
+
+  # ================================================================== AWS SDK v2: SQS
+  - id: aws-sdk2-sqs-send
+    description: "sqs.sendMessage(SendMessageRequest.builder().queueUrl(url)...) -> queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.sqs*"
+      constructor: [SqsClient, SqsAsyncClient]
+      callPattern: "sendMessage|sendMessageBatch"
+    capture:
+      queue: "kwarg:queueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sdk2-sqs-receive
+    description: "sqs.receiveMessage(ReceiveMessageRequest.builder().queueUrl(url)...) -> queue:sqs:<name> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "software.amazon.awssdk.services.sqs*"
+      constructor: [SqsClient, SqsAsyncClient]
+      callPattern: receiveMessage
+    capture:
+      queue: "kwarg:queueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: spring-cloud-aws-sqs-template
+    description: "sqsTemplate.send(\"queue\", payload) -> queue:sqs:<queue> (@SqsListener consumers come from jvm.ts)"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "io.awspring.cloud.sqs*"
+      constructor: SqsTemplate
+      callPattern: "send|sendAsync|sendMany"
+      argLiteral: { index: 0 }
+    capture:
+      queue: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  # ================================================================== Stripe (stripe-java)
+  - id: stripe-java
+    description: "Charge.create(params) / PaymentIntent.create(..) (com.stripe.model.*) or stripeClient.paymentIntents().create(..) -> saas:stripe"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [com.stripe, "com.stripe.model*"]
+      callPattern: ["*", "*.*"]
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe"
+
+  # ================================================================== GCP / Google AI (import-level dependencies)
+  # One `uses`/`queries` edge per file that imports the SDK: the target ids carry no resource name
+  # (project/instance/database come from runtime config), so they are static ids.
+
+  - id: gcp-spanner-jvm
+    description: "Cloud Spanner client import (jvm)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["com.google.cloud.spanner", "com.google.cloud.spanner.*"]
+    target:
+      idTemplate: "db:spanner"
+      label: "Cloud Spanner"
+
+  - id: gcp-alloydb-jvm
+    description: "AlloyDB connector / LangChain AlloyDB import (jvm)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["com.google.cloud.alloydb", "com.google.cloud.alloydb.*"]
+    target:
+      idTemplate: "db:alloydb"
+      label: "AlloyDB"
+
+  - id: gcp-bigquery-jvm
+    description: "BigQuery client import (jvm)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["com.google.cloud.bigquery", "com.google.cloud.bigquery.*"]
+    target:
+      idTemplate: "db:bigquery"
+      label: "BigQuery"
+
+  - id: gcp-bigtable-jvm
+    description: "Cloud Bigtable client import (jvm)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["com.google.cloud.bigtable", "com.google.cloud.bigtable.*"]
+    target:
+      idTemplate: "db:bigtable"
+      label: "Cloud Bigtable"
+
+  - id: gcp-secretmanager-jvm
+    description: "GCP Secret Manager client import (jvm)"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["com.google.cloud.secretmanager", "com.google.cloud.secretmanager.*"]
+    target:
+      idTemplate: "cloud:secretmanager"
+      label: "GCP Secret Manager"
+
+  - id: gcp-profiler-jvm
+    description: "Cloud Profiler agent import (jvm)"
+    layer: telemetry
+    nodeKind: telemetry
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["com.google.cloud.profiler", "com.google.cloud.profiler.*"]
+    target:
+      idTemplate: "telemetry:cloud-profiler"
+      label: "Cloud Profiler"
+
+  - id: gemini-jvm
+    description: "Google Gen AI SDK: client.models.generateContent(..) / client.chats.create(..) / chat.sendMessage(..) -> saas:gemini"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["com.google.genai", "com.google.genai.*"]
+      callPattern:
+        - "models.*"
+        - "async.models.*"
+        - "chats.create"
+        - "async.chats.create"
+        - "sendMessage|sendMessageStream"
+        - "caches.*"
+        - "files.*"
+        - "batches.*"
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  - id: gcp-vertexai-jvm
+    description: "Vertex AI client import (jvm)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["com.google.cloud.vertexai", "com.google.cloud.vertexai.*", "com.google.cloud.aiplatform", "com.google.cloud.aiplatform.*"]
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
+
+  # ================================================================== LLM SDKs
+  - id: anthropic-java
+    description: "anthropic-java: client.messages().create(params) / messages().batches() / beta().messages() -> saas:anthropic"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "com.anthropic*"
+      callPattern:
+        - "messages.create|createStreaming|countTokens"
+        - "messages.batches.*"
+        - "async.messages.*"
+        - "beta.messages.*"
+        - "beta.messages.batches.*"
+        - "completions.create|createStreaming"
+    target:
+      idTemplate: "saas:anthropic"
+      label: "Anthropic API"
+
+  - id: openai-java
+    description: "openai-java: client.chat().completions().create(..) / responses().create(..) / embeddings() / images() -> saas:openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "com.openai*"
+      callPattern:
+        - "chat.completions.create|createStreaming"
+        - "async.chat.completions.create|createStreaming"
+        - "responses.create|createStreaming|retrieve"
+        - "async.responses.create|createStreaming"
+        - "embeddings.create"
+        - "images.generate|edit|createVariation"
+        - "audio.*.create"
+        - "moderations.create"
+        - "completions.create|createStreaming"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: azure-openai-java
+    description: "Azure OpenAI client library (com.azure.ai.openai): client.getChatCompletions(deployment, opts) -> saas:azure-openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "com.azure.ai.openai*"
+      constructor: [OpenAIClient, OpenAIAsyncClient]
+      callPattern: "getChatCompletions|getChatCompletionsStream|getChatCompletionsWithResponse|getCompletions|getCompletionsStream|getEmbeddings|getImageGenerations|getAudioTranscription|getAudioTranslation|generateSpeechFromText"
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  - id: aws-sdk2-bedrock-runtime
+    description: "bedrockRuntime.invokeModel|converse|converseStream(..) -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.bedrockruntime*"
+      constructor: [BedrockRuntimeClient, BedrockRuntimeAsyncClient]
+      callPattern: "invokeModel|invokeModelWithResponseStream|converse|converseStream"
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # ================================================================== AWS SDK v2: Lambda, SNS, DynamoDB, Secrets Manager
+  - id: aws-sdk2-lambda-invoke
+    description: "lambda.invoke(InvokeRequest.builder().functionName(\"fn\")...) -> cloud:lambda:<fn> (name as written)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.lambda*"
+      constructor: [LambdaClient, LambdaAsyncClient]
+      callPattern: "invoke|invokeAsync|invokeWithResponseStream"
+    capture:
+      fn: "kwarg:functionName"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      fallbackIdTemplate: "cloud:lambda"
+      label: "Lambda {fn}"
+
+  - id: aws-sdk2-sns-publish
+    description: "sns.publish(PublishRequest.builder().topicArn(arn)...) -> queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.sns*"
+      constructor: [SnsClient, SnsAsyncClient]
+      callPattern: "publish|publishBatch"
+    capture:
+      topic: "kwarg:topicArn|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  - id: spring-cloud-aws-sns-template
+    description: "snsTemplate.sendNotification|convertAndSend(\"topic\", ..) -> queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "io.awspring.cloud.sns*"
+      constructor: [SnsTemplate, SnsOperations]
+      callPattern: "sendNotification|convertAndSend|send"
+      argLiteral: { index: 0 }
+    capture:
+      topic: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  - id: aws-sdk2-dynamodb-read
+    description: "dynamo.getItem|query|scan(GetItemRequest.builder().tableName(\"t\")...) -> db:dynamodb:<t>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.dynamodb*"
+      constructor: [DynamoDbClient, DynamoDbAsyncClient]
+      callPattern: "getItem|query|scan|queryPaginator|scanPaginator|describeTable"
+    capture:
+      table: "kwarg:tableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: aws-sdk2-dynamodb-write
+    description: "dynamo.putItem|updateItem|deleteItem(..tableName(\"t\")..) -> db:dynamodb:<t>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.dynamodb*"
+      constructor: [DynamoDbClient, DynamoDbAsyncClient]
+      callPattern: "putItem|updateItem|deleteItem|createTable|deleteTable|updateTable"
+    capture:
+      table: "kwarg:tableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: aws-sdk2-dynamodb-enhanced-read
+    description: "enhanced.table(\"t\", schema).getItem|query|scan(..) (or a DynamoDbTable bound from it) -> db:dynamodb:<t>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.enhanced.dynamodb*"
+      callPattern: ["getItem|query|scan|batchGetItem", "table.getItem|query|scan"]
+    capture:
+      table: "kwarg:table|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: aws-sdk2-dynamodb-enhanced-write
+    description: "enhanced.table(\"t\", schema).putItem|updateItem|deleteItem(..) -> db:dynamodb:<t>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.enhanced.dynamodb*"
+      callPattern: ["putItem|updateItem|deleteItem|createTable|deleteTable", "table.putItem|updateItem|deleteItem|createTable|deleteTable"]
+    capture:
+      table: "kwarg:table|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: aws-sdk2-secretsmanager-get
+    description: "secrets.getSecretValue(GetSecretValueRequest.builder().secretId(\"x\")...) -> cloud:secretsmanager:<x>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.secretsmanager*"
+      constructor: [SecretsManagerClient, SecretsManagerAsyncClient]
+      callPattern: "getSecretValue|describeSecret|putSecretValue|updateSecret|deleteSecret|rotateSecret"
+    capture:
+      secret: "kwarg:secretId"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  - id: aws-sdk2-secretsmanager-create
+    description: "secrets.createSecret(CreateSecretRequest.builder().name(\"x\")...) -> cloud:secretsmanager:<x>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.secretsmanager*"
+      constructor: [SecretsManagerClient, SecretsManagerAsyncClient]
+      callPattern: createSecret
+    capture:
+      secret: "kwarg:name"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  # ================================================================== AWS SDK v2: EventBridge, Kinesis, Firehose
+  - id: aws-sdk2-eventbridge-put-events
+    description: "eventBridge.putEvents(..entries(e -> e.eventBusName(\"bus\"))..) -> queue:eventbridge:<bus> (no literal bus -> default)"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.eventbridge*"
+      constructor: [EventBridgeClient, EventBridgeAsyncClient]
+      callPattern: putEvents
+    capture:
+      bus: "kwarg:eventBusName|lastSegment"
+    target:
+      idTemplate: "queue:eventbridge:{bus}"
+      fallbackIdTemplate: "queue:eventbridge:default"
+      label: "EventBridge {bus}"
+
+  - id: aws-sdk2-kinesis-put
+    description: "kinesis.putRecord|putRecords(..streamName(\"s\")..) -> queue:kinesis:<s> (else the stream name at the end of streamARN)"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.kinesis*"
+      constructor: [KinesisClient, KinesisAsyncClient]
+      callPattern: "putRecord|putRecords"
+    capture:
+      stream: "kwarg:streamName"
+      arn: "kwarg:streamARN|lastSegment"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      fallbackIdTemplate: "queue:kinesis:{arn}"
+      label: "Kinesis {stream}"
+
+  - id: aws-sdk2-kinesis-consume
+    description: "kinesis.getShardIterator(..streamName(\"s\")..) -> queue:kinesis:<s> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "software.amazon.awssdk.services.kinesis*"
+      constructor: [KinesisClient, KinesisAsyncClient]
+      callPattern: getShardIterator
+    capture:
+      stream: "kwarg:streamName"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      label: "Kinesis {stream}"
+
+  - id: aws-sdk2-firehose-put
+    description: "firehose.putRecord|putRecordBatch(..deliveryStreamName(\"s\")..) -> queue:firehose:<s>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "software.amazon.awssdk.services.firehose*"
+      constructor: [FirehoseClient, FirehoseAsyncClient]
+      callPattern: "putRecord|putRecordBatch"
+    capture:
+      stream: "kwarg:deliveryStreamName"
+    target:
+      idTemplate: "queue:firehose:{stream}"
+      label: "Firehose {stream}"
+
+  # ================================================================== RabbitMQ Java client (com.rabbitmq.client)
+  - id: rabbitmq-java-publish-exchange
+    description: "channel.basicPublish(\"exchange\", routingKey, props, body) -> queue:rabbitmq:<exchange>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "com.rabbitmq.client*"
+      callPattern: basicPublish
+      argLiteral: { index: 0, pattern: ".+" }   # skip the default exchange ""
+    capture:
+      exchange: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{exchange}"
+      label: "RabbitMQ exchange {exchange}"
+
+  - id: rabbitmq-java-publish-default
+    description: "channel.basicPublish(\"\", \"queue\", props, body) (default exchange) -> queue:rabbitmq:<queue>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "com.rabbitmq.client*"
+      callPattern: basicPublish
+      argLiteral: { index: 0, pattern: "^$" }
+    capture:
+      queue: "arg1"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  - id: rabbitmq-java-consume
+    description: "channel.basicConsume(\"q\", autoAck, callback) / basicGet(\"q\", ..) -> queue:rabbitmq:<q> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "com.rabbitmq.client*"
+      callPattern: "basicConsume|basicGet"
+      argLiteral: { index: 0 }
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  # ================================================================== MongoDB
+  - id: mongodb-java-read
+    description: "collection.find|countDocuments|aggregate(..) on db.getCollection(\"users\") (bound or chained) -> db:mongo:users"
+    layer: data
+    nodeKind: datastore
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "com.mongodb*"
+      callPattern: ["find|countDocuments|estimatedDocumentCount|aggregate|distinct|watch|listIndexes", "getCollection.find|countDocuments|estimatedDocumentCount|aggregate|distinct|watch|listIndexes"]
+    capture:
+      collection: "kwarg:collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: mongodb-java-write
+    description: "collection.insertOne|updateMany|deleteOne|..(..) on db.getCollection(\"users\") -> db:mongo:users"
+    layer: data
+    nodeKind: datastore
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "com.mongodb*"
+      callPattern:
+        - "insertOne|insertMany|updateOne|updateMany|replaceOne|deleteOne|deleteMany|findOneAndUpdate|findOneAndReplace|findOneAndDelete|bulkWrite|createIndex|createIndexes|drop|dropIndex"
+        - "getCollection.insertOne|insertMany|updateOne|updateMany|replaceOne|deleteOne|deleteMany|findOneAndUpdate|findOneAndReplace|findOneAndDelete|bulkWrite|createIndex|createIndexes|drop|dropIndex"
+    capture:
+      collection: "kwarg:collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: spring-data-mongo-repository
+    description: "repository calls on `interface XRepository extends MongoRepository<X, ID>` -> db:mongo:<X's @Document collection, else x>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.data.mongodb*"
+      constructor: [MongoRepository, ReactiveMongoRepository]
+      callPattern: "*"
+    capture:
+      collection: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: spring-mongo-template-read
+    description: "mongoTemplate.find(q, X.class[, \"coll\"]) / findAll / count / aggregate -> db:mongo:<coll or X's @Document collection>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.data.mongodb*"
+      constructor: [MongoTemplate, MongoOperations, ReactiveMongoTemplate, ReactiveMongoOperations]
+      callPattern: "find|findOne|findAll|findById|findDistinct|count|exactCount|estimatedCount|exists|aggregate|aggregateStream|stream|geoNear|mapReduce|tail"
+    capture:
+      collection: "kwarg:collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: spring-mongo-template-write
+    description: "mongoTemplate.insert|save|upsert|updateFirst|remove(.., \"coll\" | X.class) -> db:mongo:<coll>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.data.mongodb*"
+      constructor: [MongoTemplate, MongoOperations, ReactiveMongoTemplate, ReactiveMongoOperations]
+      callPattern: "insert|insertAll|save|upsert|updateFirst|updateMulti|remove|findAndModify|findAndRemove|findAndReplace|findAllAndRemove|dropCollection|createCollection|bulkOps"
+    capture:
+      collection: "kwarg:collection|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  # ================================================================== GCP Pub/Sub
+  - id: gcp-pubsub-publisher-jvm
+    description: "Publisher.newBuilder(TopicName.of(project, \"t\")).build() -> service publishes queue:pubsub:<t>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "com.google.cloud.pubsub*"
+      constructor: Publisher
+    capture:
+      topic: "kwarg:topic|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: gcp-pubsub-subscriber-jvm
+    description: "Subscriber.newBuilder(ProjectSubscriptionName.of(project, \"s\"), receiver) -> queue:pubsub:<s> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      on: new
+      importPrefix: "com.google.cloud.pubsub*"
+      constructor: Subscriber
+    capture:
+      subscription: "kwarg:subscription|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub {subscription}"
+
+  - id: spring-cloud-gcp-pubsub-publish
+    description: "pubSubTemplate.publish(\"t\", msg) -> queue:pubsub:<t>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: ["com.google.cloud.spring.pubsub*", "org.springframework.cloud.gcp.pubsub*"]
+      constructor: [PubSubTemplate, PubSubOperations, PubSubPublisherOperations, PubSubPublisherTemplate]
+      callPattern: publish
+      argLiteral: { index: 0 }
+    capture:
+      topic: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: spring-cloud-gcp-pubsub-subscribe
+    description: "pubSubTemplate.subscribe(\"s\", handler) / pull(\"s\", ..) -> queue:pubsub:<s> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: ["com.google.cloud.spring.pubsub*", "org.springframework.cloud.gcp.pubsub*"]
+      constructor: [PubSubTemplate, PubSubOperations, PubSubSubscriberOperations, PubSubSubscriberTemplate]
+      callPattern: "subscribe|subscribeAndConvert|pull|pullAndAck|pullAndConvert|pullNext"
+      argLiteral: { index: 0 }
+    capture:
+      subscription: "arg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub {subscription}"
+
+  # ================================================================== Azure: Service Bus, Blob, Key Vault
+  - id: azure-servicebus-sender-queue-jvm
+    description: "new ServiceBusClientBuilder()...sender().queueName(\"q\").buildClient() -> queue:servicebus:<q>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "com.azure.messaging.servicebus*"
+      constructor: [ServiceBusSenderClient, ServiceBusSenderAsyncClient]
+    capture:
+      queue: "kwarg:queueName"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-sender-topic-jvm
+    description: "new ServiceBusClientBuilder()...sender().topicName(\"t\").buildClient() -> queue:servicebus:<t>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "com.azure.messaging.servicebus*"
+      constructor: [ServiceBusSenderClient, ServiceBusSenderAsyncClient]
+    capture:
+      queue: "kwarg:topicName"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-receiver-queue-jvm
+    description: "new ServiceBusClientBuilder()...processor()|receiver().queueName(\"q\")...build*() -> queue:servicebus:<q> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      on: new
+      importPrefix: "com.azure.messaging.servicebus*"
+      constructor: [ServiceBusProcessorClient, ServiceBusReceiverClient, ServiceBusReceiverAsyncClient]
+    capture:
+      queue: "kwarg:queueName"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-receiver-topic-jvm
+    description: "new ServiceBusClientBuilder()...processor().topicName(\"t\").subscriptionName(..)...build*() -> queue:servicebus:<t> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      on: new
+      importPrefix: "com.azure.messaging.servicebus*"
+      constructor: [ServiceBusProcessorClient, ServiceBusReceiverClient, ServiceBusReceiverAsyncClient]
+    capture:
+      queue: "kwarg:topicName"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-blob-container-jvm
+    description: "blobServiceClient.getBlobContainerClient(\"c\") / createBlobContainer(\"c\") -> cloud:azureblob:<c>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "com.azure.storage.blob*"
+      callPattern: "getBlobContainerClient|getBlobContainerAsyncClient|createBlobContainer|createBlobContainerIfNotExists|deleteBlobContainer"
+      argLiteral: { index: 0 }
+    capture:
+      container: "arg0"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-blob-container-builder-jvm
+    description: "new BlobContainerClientBuilder()...containerName(\"c\").buildClient() -> cloud:azureblob:<c>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "com.azure.storage.blob*"
+      constructor: [BlobContainerClient, BlobContainerAsyncClient, BlobClient, BlobAsyncClient]
+    capture:
+      container: "kwarg:containerName"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-keyvault-secret-jvm
+    description: "secretClient.getSecret(\"name\") / setSecret(..) -> cloud:keyvault:<name>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: "com.azure.security.keyvault.secrets*"
+      constructor: [SecretClient, SecretAsyncClient]
+      callPattern: "getSecret|setSecret|beginDeleteSecret|updateSecretProperties"
+      argLiteral: { index: 0 }
+    capture:
+      secret: "arg0"
+    target:
+      idTemplate: "cloud:keyvault:{secret}"
+      label: "Key Vault secret {secret}"

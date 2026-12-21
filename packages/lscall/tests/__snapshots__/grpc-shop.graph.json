@@ -1,0 +1,1824 @@
+{
+  "edgesById": {
+    "grpc:grpc.health.v1.Health/Check|rpc_call|service:checkoutsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:grpc.health.v1.Health/Check|rpc_call|service:checkoutsvc",
+      "kind": "rpc_call",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 20,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:grpc.health.v1.Health/Check",
+      "target": "service:checkoutsvc"
+    },
+    "grpc:grpc.health.v1.Health/Check|rpc_call|service:currencysvc": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "grpc:grpc.health.v1.Health/Check|rpc_call|service:currencysvc",
+      "kind": "rpc_call",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 7,
+          "file": "currencysvc/proto/health.proto",
+          "line": 4,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "currencysvc/server.js",
+          "line": 12,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:grpc.health.v1.Health/Check",
+      "target": "service:currencysvc"
+    },
+    "grpc:grpc.health.v1.Health/Check|rpc_call|service:emailsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:grpc.health.v1.Health/Check|rpc_call|service:emailsvc",
+      "kind": "rpc_call",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 5,
+          "file": "emailsvc/email_server.py",
+          "line": 18,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:grpc.health.v1.Health/Check",
+      "target": "service:emailsvc"
+    },
+    "grpc:shop.Ads/GetAds|rpc_call|service:adsvc": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "grpc:shop.Ads/GetAds|rpc_call|service:adsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "adsvc/src/main/java/shop/AdService.java",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 23,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Ads/GetAds",
+      "target": "service:adsvc"
+    },
+    "grpc:shop.Cart/AddItem|rpc_call|service:cartsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Cart/AddItem|rpc_call|service:cartsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 8,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Cart/AddItem",
+      "target": "service:cartsvc"
+    },
+    "grpc:shop.Cart/EmptyCart|rpc_call|service:cartsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Cart/EmptyCart|rpc_call|service:cartsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 10,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Cart/EmptyCart",
+      "target": "service:cartsvc"
+    },
+    "grpc:shop.Cart/GetCart|rpc_call|service:cartsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Cart/GetCart|rpc_call|service:cartsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 9,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Cart/GetCart",
+      "target": "service:cartsvc"
+    },
+    "grpc:shop.Catalog/GetProduct|rpc_call|service:catalogsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Catalog/GetProduct|rpc_call|service:catalogsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Catalog/GetProduct",
+      "target": "service:catalogsvc"
+    },
+    "grpc:shop.Catalog/ListProducts|rpc_call|service:catalogsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Catalog/ListProducts|rpc_call|service:catalogsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Catalog/ListProducts",
+      "target": "service:catalogsvc"
+    },
+    "grpc:shop.Checkout/PlaceOrder|rpc_call|service:checkoutsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Checkout/PlaceOrder|rpc_call|service:checkoutsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Checkout/PlaceOrder",
+      "target": "service:checkoutsvc"
+    },
+    "grpc:shop.Currency/Convert|rpc_call|service:currencysvc": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "grpc:shop.Currency/Convert|rpc_call|service:currencysvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 14,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "currencysvc/server.js",
+          "line": 11,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Currency/Convert",
+      "target": "service:currencysvc"
+    },
+    "grpc:shop.Email/SendConfirmation|rpc_call|service:emailsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Email/SendConfirmation|rpc_call|service:emailsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "emailsvc/email_server.py",
+          "line": 6,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Email/SendConfirmation",
+      "target": "service:emailsvc"
+    },
+    "grpc:shop.Recommend/ListRecommendations|rpc_call|service:recommendsvc": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "grpc:shop.Recommend/ListRecommendations|rpc_call|service:recommendsvc",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "recommendsvc/recommend_server.py",
+          "line": 6,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "grpc:shop.Recommend/ListRecommendations",
+      "target": "service:recommendsvc"
+    },
+    "http:ANY:/_healthz|http_call|service:frontend": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:ANY:/_healthz|http_call|service:frontend",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 27,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "http:ANY:/_healthz",
+      "target": "service:frontend"
+    },
+    "http:GET:/api/products|http_call|service:frontend": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/api/products|http_call|service:frontend",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 29,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "http:GET:/api/products",
+      "target": "service:frontend"
+    },
+    "http:GET:/cart|http_call|service:frontend": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/cart|http_call|service:frontend",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 25,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "http:GET:/cart",
+      "target": "service:frontend"
+    },
+    "http:GET:/product/{id}|http_call|service:frontend": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/product/{id}|http_call|service:frontend",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 24,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "http:GET:/product/{id}",
+      "target": "service:frontend"
+    },
+    "http:GET:/|http_call|service:frontend": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/|http_call|service:frontend",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 23,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "http:GET:/",
+      "target": "service:frontend"
+    },
+    "http:HEAD:/|http_call|service:frontend": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:HEAD:/|http_call|service:frontend",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 23,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "http:HEAD:/",
+      "target": "service:frontend"
+    },
+    "http:POST:/cart|http_call|service:frontend": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/cart|http_call|service:frontend",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 26,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "http:POST:/cart",
+      "target": "service:frontend"
+    },
+    "service:cartsvc|queries|db:redis": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:cartsvc|queries|db:redis",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 13,
+          "file": "cartsvc/src/Startup.cs",
+          "line": 11,
+          "repo": "grpc-shop"
+        }
+      ],
+      "rule": "dotnet/aspnet-redis-cache",
+      "source": "service:cartsvc",
+      "target": "db:redis"
+    },
+    "service:catalogsvc|reads_from|db:sql:<dynamic>": {
+      "ambiguityReason": "unresolved capture table (query): unresolved env var: TABLE_NAME",
+      "confidence": "dynamic",
+      "count": 1,
+      "id": "service:catalogsvc|reads_from|db:sql:<dynamic>",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 31,
+          "repo": "grpc-shop"
+        }
+      ],
+      "rule": "go/pgx-read",
+      "source": "service:catalogsvc",
+      "target": "db:sql:<dynamic>"
+    },
+    "service:checkoutsvc|rpc_call|grpc:shop.Cart/EmptyCart": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:checkoutsvc|rpc_call|grpc:shop.Cart/EmptyCart",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 26,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:checkoutsvc",
+      "target": "grpc:shop.Cart/EmptyCart"
+    },
+    "service:checkoutsvc|rpc_call|grpc:shop.Currency/Convert": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:checkoutsvc|rpc_call|grpc:shop.Currency/Convert",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 27,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:checkoutsvc",
+      "target": "grpc:shop.Currency/Convert"
+    },
+    "service:checkoutsvc|rpc_call|grpc:shop.Email/SendConfirmation": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:checkoutsvc|rpc_call|grpc:shop.Email/SendConfirmation",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 28,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:checkoutsvc",
+      "target": "grpc:shop.Email/SendConfirmation"
+    },
+    "service:currencysvc|rpc_call|grpc:shop.Currency/Convert": {
+      "ambiguityReason": "currencysvc calls an rpc it serves itself (likely a test or demo client)",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:currencysvc|rpc_call|grpc:shop.Currency/Convert",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "currencysvc/client.js",
+          "line": 6,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:currencysvc",
+      "target": "grpc:shop.Currency/Convert"
+    },
+    "service:emailsvc|rpc_call|grpc:shop.Email/SendConfirmation": {
+      "ambiguityReason": "emailsvc calls an rpc it serves itself (likely a test or demo client)",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:emailsvc|rpc_call|grpc:shop.Email/SendConfirmation",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "emailsvc/email_client.py",
+          "line": 8,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:emailsvc",
+      "target": "grpc:shop.Email/SendConfirmation"
+    },
+    "service:frontend|rpc_call|grpc:shop.Ads/GetAds": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:frontend|rpc_call|grpc:shop.Ads/GetAds",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 35,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:frontend",
+      "target": "grpc:shop.Ads/GetAds"
+    },
+    "service:frontend|rpc_call|grpc:shop.Cart/AddItem": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:frontend|rpc_call|grpc:shop.Cart/AddItem",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 44,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:frontend",
+      "target": "grpc:shop.Cart/AddItem"
+    },
+    "service:frontend|rpc_call|grpc:shop.Cart/GetCart": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:frontend|rpc_call|grpc:shop.Cart/GetCart",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 41,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:frontend",
+      "target": "grpc:shop.Cart/GetCart"
+    },
+    "service:frontend|rpc_call|grpc:shop.Catalog/GetProduct": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:frontend|rpc_call|grpc:shop.Catalog/GetProduct",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 38,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:frontend",
+      "target": "grpc:shop.Catalog/GetProduct"
+    },
+    "service:frontend|rpc_call|grpc:shop.Catalog/ListProducts": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:frontend|rpc_call|grpc:shop.Catalog/ListProducts",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 34,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:frontend",
+      "target": "grpc:shop.Catalog/ListProducts"
+    },
+    "service:loadgen|http_call|http:GET:/": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:loadgen|http_call|http:GET:/",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "loadgen/locustfile.py",
+          "line": 7,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:loadgen",
+      "target": "http:GET:/"
+    },
+    "service:loadgen|http_call|http:GET:/product/OLJCESPC7Z": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:loadgen|http_call|http:GET:/product/OLJCESPC7Z",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "loadgen/locustfile.py",
+          "line": 11,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:loadgen",
+      "target": "http:GET:/product/OLJCESPC7Z"
+    },
+    "service:loadgen|http_call|http:POST:/cart": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:loadgen|http_call|http:POST:/cart",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "loadgen/locustfile.py",
+          "line": 15,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:loadgen",
+      "target": "http:POST:/cart"
+    },
+    "service:recommendsvc|rpc_call|grpc:shop.Catalog/ListProducts": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:recommendsvc|rpc_call|grpc:shop.Catalog/ListProducts",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 16,
+          "file": "recommendsvc/recommend_server.py",
+          "line": 8,
+          "repo": "grpc-shop"
+        }
+      ],
+      "source": "service:recommendsvc",
+      "target": "grpc:shop.Catalog/ListProducts"
+    }
+  },
+  "incomingById": {
+    "db:redis": [
+      "service:cartsvc|queries|db:redis"
+    ],
+    "db:sql:<dynamic>": [
+      "service:catalogsvc|reads_from|db:sql:<dynamic>"
+    ],
+    "grpc:grpc.health.v1.Health/Check": [],
+    "grpc:shop.Ads/GetAds": [
+      "service:frontend|rpc_call|grpc:shop.Ads/GetAds"
+    ],
+    "grpc:shop.Cart/AddItem": [
+      "service:frontend|rpc_call|grpc:shop.Cart/AddItem"
+    ],
+    "grpc:shop.Cart/EmptyCart": [
+      "service:checkoutsvc|rpc_call|grpc:shop.Cart/EmptyCart"
+    ],
+    "grpc:shop.Cart/GetCart": [
+      "service:frontend|rpc_call|grpc:shop.Cart/GetCart"
+    ],
+    "grpc:shop.Catalog/GetProduct": [
+      "service:frontend|rpc_call|grpc:shop.Catalog/GetProduct"
+    ],
+    "grpc:shop.Catalog/ListProducts": [
+      "service:frontend|rpc_call|grpc:shop.Catalog/ListProducts",
+      "service:recommendsvc|rpc_call|grpc:shop.Catalog/ListProducts"
+    ],
+    "grpc:shop.Checkout/PlaceOrder": [],
+    "grpc:shop.Currency/Convert": [
+      "service:checkoutsvc|rpc_call|grpc:shop.Currency/Convert",
+      "service:currencysvc|rpc_call|grpc:shop.Currency/Convert"
+    ],
+    "grpc:shop.Email/SendConfirmation": [
+      "service:checkoutsvc|rpc_call|grpc:shop.Email/SendConfirmation",
+      "service:emailsvc|rpc_call|grpc:shop.Email/SendConfirmation"
+    ],
+    "grpc:shop.Recommend/ListRecommendations": [],
+    "http:ANY:/_healthz": [],
+    "http:GET:/": [
+      "service:loadgen|http_call|http:GET:/"
+    ],
+    "http:GET:/api/products": [],
+    "http:GET:/cart": [],
+    "http:GET:/product/OLJCESPC7Z": [
+      "service:loadgen|http_call|http:GET:/product/OLJCESPC7Z"
+    ],
+    "http:GET:/product/{id}": [],
+    "http:HEAD:/": [],
+    "http:POST:/cart": [
+      "service:loadgen|http_call|http:POST:/cart"
+    ],
+    "service:adsvc": [
+      "grpc:shop.Ads/GetAds|rpc_call|service:adsvc"
+    ],
+    "service:cartsvc": [
+      "grpc:shop.Cart/AddItem|rpc_call|service:cartsvc",
+      "grpc:shop.Cart/EmptyCart|rpc_call|service:cartsvc",
+      "grpc:shop.Cart/GetCart|rpc_call|service:cartsvc"
+    ],
+    "service:catalogsvc": [
+      "grpc:shop.Catalog/GetProduct|rpc_call|service:catalogsvc",
+      "grpc:shop.Catalog/ListProducts|rpc_call|service:catalogsvc"
+    ],
+    "service:checkoutsvc": [
+      "grpc:grpc.health.v1.Health/Check|rpc_call|service:checkoutsvc",
+      "grpc:shop.Checkout/PlaceOrder|rpc_call|service:checkoutsvc"
+    ],
+    "service:currencysvc": [
+      "grpc:grpc.health.v1.Health/Check|rpc_call|service:currencysvc",
+      "grpc:shop.Currency/Convert|rpc_call|service:currencysvc"
+    ],
+    "service:emailsvc": [
+      "grpc:grpc.health.v1.Health/Check|rpc_call|service:emailsvc",
+      "grpc:shop.Email/SendConfirmation|rpc_call|service:emailsvc"
+    ],
+    "service:frontend": [
+      "http:ANY:/_healthz|http_call|service:frontend",
+      "http:GET:/api/products|http_call|service:frontend",
+      "http:GET:/cart|http_call|service:frontend",
+      "http:GET:/product/{id}|http_call|service:frontend",
+      "http:GET:/|http_call|service:frontend",
+      "http:HEAD:/|http_call|service:frontend",
+      "http:POST:/cart|http_call|service:frontend"
+    ],
+    "service:loadgen": [],
+    "service:recommendsvc": [
+      "grpc:shop.Recommend/ListRecommendations|rpc_call|service:recommendsvc"
+    ]
+  },
+  "meta": {
+    "contentDigest": "4539d19150cd7bc0826f21ce0ae5e3bd09c59b13769a932f93fe510401ef47d0",
+    "coverage": {
+      "filesScanned": 13,
+      "unresolvedCount": 1
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "languages": [
+      "cs",
+      "go",
+      "java",
+      "py",
+      "ts"
+    ],
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "db:redis": {
+      "confidence": "exact",
+      "id": "db:redis",
+      "kind": "datastore",
+      "label": "Redis",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 13,
+          "file": "cartsvc/src/Startup.cs",
+          "line": 11,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "rule": "dotnet/aspnet-redis-cache"
+      },
+      "service": "redis"
+    },
+    "db:sql:<dynamic>": {
+      "confidence": "dynamic",
+      "id": "db:sql:<dynamic>",
+      "kind": "table",
+      "label": "SQL <dynamic>",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 31,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "rule": "go/pgx-read"
+      },
+      "service": "sql"
+    },
+    "grpc:grpc.health.v1.Health/Check": {
+      "confidence": "exact",
+      "id": "grpc:grpc.health.v1.Health/Check",
+      "kind": "rpc",
+      "label": "grpc.health.v1.Health/Check",
+      "layer": "telemetry",
+      "locations": [
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 20,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/health.proto",
+          "line": 4,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "currencysvc/server.js",
+          "line": 12,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 5,
+          "file": "emailsvc/email_server.py",
+          "line": 18,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/grpc/health/v1/health.proto",
+          "line": 4,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "checkoutsvc"
+    },
+    "grpc:shop.Ads/GetAds": {
+      "confidence": "exact",
+      "id": "grpc:shop.Ads/GetAds",
+      "kind": "rpc",
+      "label": "shop.Ads/GetAds",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "adsvc/src/main/java/shop/AdService.java",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 23,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 23,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 23,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "adsvc"
+    },
+    "grpc:shop.Cart/AddItem": {
+      "confidence": "exact",
+      "id": "grpc:shop.Cart/AddItem",
+      "kind": "rpc",
+      "label": "shop.Cart/AddItem",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 5,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 8,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 5,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 5,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "cartsvc"
+    },
+    "grpc:shop.Cart/EmptyCart": {
+      "confidence": "exact",
+      "id": "grpc:shop.Cart/EmptyCart",
+      "kind": "rpc",
+      "label": "shop.Cart/EmptyCart",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 10,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 7,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "cartsvc"
+    },
+    "grpc:shop.Cart/GetCart": {
+      "confidence": "exact",
+      "id": "grpc:shop.Cart/GetCart",
+      "kind": "rpc",
+      "label": "shop.Cart/GetCart",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 9,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 6,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "cartsvc"
+    },
+    "grpc:shop.Catalog/GetProduct": {
+      "confidence": "exact",
+      "id": "grpc:shop.Catalog/GetProduct",
+      "kind": "rpc",
+      "label": "shop.Catalog/GetProduct",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 11,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "catalogsvc"
+    },
+    "grpc:shop.Catalog/ListProducts": {
+      "confidence": "exact",
+      "id": "grpc:shop.Catalog/ListProducts",
+      "kind": "rpc",
+      "label": "shop.Catalog/ListProducts",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 10,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 10,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 10,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "catalogsvc"
+    },
+    "grpc:shop.Checkout/PlaceOrder": {
+      "confidence": "exact",
+      "id": "grpc:shop.Checkout/PlaceOrder",
+      "kind": "rpc",
+      "label": "shop.Checkout/PlaceOrder",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 26,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 26,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 26,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "checkoutsvc"
+    },
+    "grpc:shop.Currency/Convert": {
+      "confidence": "exact",
+      "id": "grpc:shop.Currency/Convert",
+      "kind": "rpc",
+      "label": "shop.Currency/Convert",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 14,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 14,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "currencysvc/server.js",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 14,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "currencysvc"
+    },
+    "grpc:shop.Email/SendConfirmation": {
+      "confidence": "exact",
+      "id": "grpc:shop.Email/SendConfirmation",
+      "kind": "rpc",
+      "label": "shop.Email/SendConfirmation",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 17,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 17,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "emailsvc/email_server.py",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 17,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "emailsvc"
+    },
+    "grpc:shop.Recommend/ListRecommendations": {
+      "confidence": "exact",
+      "id": "grpc:shop.Recommend/ListRecommendations",
+      "kind": "rpc",
+      "label": "shop.Recommend/ListRecommendations",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 20,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 20,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "protos/shop.proto",
+          "line": 20,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "recommendsvc/recommend_server.py",
+          "line": 6,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "recommendsvc"
+    },
+    "http:ANY:/_healthz": {
+      "confidence": "exact",
+      "id": "http:ANY:/_healthz",
+      "kind": "route",
+      "label": "ANY /_healthz",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 27,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "method": "ANY"
+      },
+      "service": "frontend"
+    },
+    "http:GET:/": {
+      "confidence": "exact",
+      "id": "http:GET:/",
+      "kind": "route",
+      "label": "GET /",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 23,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "frontend"
+    },
+    "http:GET:/api/products": {
+      "confidence": "exact",
+      "id": "http:GET:/api/products",
+      "kind": "route",
+      "label": "GET /api/products",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 29,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "frontend"
+    },
+    "http:GET:/cart": {
+      "confidence": "exact",
+      "id": "http:GET:/cart",
+      "kind": "route",
+      "label": "GET /cart",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 25,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "frontend"
+    },
+    "http:GET:/product/OLJCESPC7Z": {
+      "confidence": "exact",
+      "id": "http:GET:/product/OLJCESPC7Z",
+      "kind": "route",
+      "label": "GET /product/OLJCESPC7Z",
+      "layer": "domain",
+      "locations": [],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "unknown"
+    },
+    "http:GET:/product/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/product/{id}",
+      "kind": "route",
+      "label": "GET /product/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 24,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "service": "frontend"
+    },
+    "http:HEAD:/": {
+      "confidence": "exact",
+      "id": "http:HEAD:/",
+      "kind": "route",
+      "label": "HEAD /",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 23,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "method": "HEAD"
+      },
+      "service": "frontend"
+    },
+    "http:POST:/cart": {
+      "confidence": "exact",
+      "id": "http:POST:/cart",
+      "kind": "route",
+      "label": "POST /cart",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 26,
+          "repo": "grpc-shop"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "service": "frontend"
+    },
+    "service:adsvc": {
+      "confidence": "exact",
+      "id": "service:adsvc",
+      "kind": "service",
+      "label": "adsvc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "adsvc/src/main/java/shop/AdService.java",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 5,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 10,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 14,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 17,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 20,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 23,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "adsvc/src/main/proto/shop.proto",
+          "line": 26,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "adsvc"
+    },
+    "service:cartsvc": {
+      "confidence": "exact",
+      "id": "service:cartsvc",
+      "kind": "service",
+      "label": "cartsvc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 13,
+          "file": "cartsvc/src/Startup.cs",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 8,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 9,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "cartsvc/src/services/CartService.cs",
+          "line": 10,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "cartsvc"
+    },
+    "service:catalogsvc": {
+      "confidence": "exact",
+      "id": "service:catalogsvc",
+      "kind": "service",
+      "label": "catalogsvc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "catalogsvc/server.go",
+          "line": 31,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "catalogsvc"
+    },
+    "service:checkoutsvc": {
+      "confidence": "exact",
+      "id": "service:checkoutsvc",
+      "kind": "service",
+      "label": "checkoutsvc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 19,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 20,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 26,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 27,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "checkoutsvc/main.go",
+          "line": 28,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "checkoutsvc"
+    },
+    "service:currencysvc": {
+      "confidence": "exact",
+      "id": "service:currencysvc",
+      "kind": "service",
+      "label": "currencysvc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "currencysvc/client.js",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/health.proto",
+          "line": 4,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 5,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 10,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 14,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 17,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 20,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 23,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 7,
+          "file": "currencysvc/proto/shop.proto",
+          "line": 26,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "currencysvc/server.js",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "currencysvc/server.js",
+          "line": 12,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "currencysvc"
+    },
+    "service:emailsvc": {
+      "confidence": "exact",
+      "id": "service:emailsvc",
+      "kind": "service",
+      "label": "emailsvc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 5,
+          "file": "emailsvc/email_client.py",
+          "line": 8,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 1,
+          "file": "emailsvc/email_server.py",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 5,
+          "file": "emailsvc/email_server.py",
+          "line": 18,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "emailsvc"
+    },
+    "service:frontend": {
+      "confidence": "exact",
+      "id": "service:frontend",
+      "kind": "service",
+      "label": "frontend",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 23,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 24,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 25,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 26,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 27,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 29,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 34,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 35,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 38,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 41,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 2,
+          "file": "frontend/main.go",
+          "line": 44,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "frontend"
+    },
+    "service:loadgen": {
+      "confidence": "exact",
+      "id": "service:loadgen",
+      "kind": "service",
+      "label": "loadgen",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 9,
+          "file": "loadgen/locustfile.py",
+          "line": 7,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "loadgen/locustfile.py",
+          "line": 11,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 9,
+          "file": "loadgen/locustfile.py",
+          "line": 15,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "loadgen"
+    },
+    "service:recommendsvc": {
+      "confidence": "exact",
+      "id": "service:recommendsvc",
+      "kind": "service",
+      "label": "recommendsvc",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "recommendsvc/recommend_server.py",
+          "line": 6,
+          "repo": "grpc-shop"
+        },
+        {
+          "column": 16,
+          "file": "recommendsvc/recommend_server.py",
+          "line": 8,
+          "repo": "grpc-shop"
+        }
+      ],
+      "service": "recommendsvc"
+    }
+  },
+  "outgoingById": {
+    "db:redis": [],
+    "db:sql:<dynamic>": [],
+    "grpc:grpc.health.v1.Health/Check": [
+      "grpc:grpc.health.v1.Health/Check|rpc_call|service:checkoutsvc",
+      "grpc:grpc.health.v1.Health/Check|rpc_call|service:currencysvc",
+      "grpc:grpc.health.v1.Health/Check|rpc_call|service:emailsvc"
+    ],
+    "grpc:shop.Ads/GetAds": [
+      "grpc:shop.Ads/GetAds|rpc_call|service:adsvc"
+    ],
+    "grpc:shop.Cart/AddItem": [
+      "grpc:shop.Cart/AddItem|rpc_call|service:cartsvc"
+    ],
+    "grpc:shop.Cart/EmptyCart": [
+      "grpc:shop.Cart/EmptyCart|rpc_call|service:cartsvc"
+    ],
+    "grpc:shop.Cart/GetCart": [
+      "grpc:shop.Cart/GetCart|rpc_call|service:cartsvc"
+    ],
+    "grpc:shop.Catalog/GetProduct": [
+      "grpc:shop.Catalog/GetProduct|rpc_call|service:catalogsvc"
+    ],
+    "grpc:shop.Catalog/ListProducts": [
+      "grpc:shop.Catalog/ListProducts|rpc_call|service:catalogsvc"
+    ],
+    "grpc:shop.Checkout/PlaceOrder": [
+      "grpc:shop.Checkout/PlaceOrder|rpc_call|service:checkoutsvc"
+    ],
+    "grpc:shop.Currency/Convert": [
+      "grpc:shop.Currency/Convert|rpc_call|service:currencysvc"
+    ],
+    "grpc:shop.Email/SendConfirmation": [
+      "grpc:shop.Email/SendConfirmation|rpc_call|service:emailsvc"
+    ],
+    "grpc:shop.Recommend/ListRecommendations": [
+      "grpc:shop.Recommend/ListRecommendations|rpc_call|service:recommendsvc"
+    ],
+    "http:ANY:/_healthz": [
+      "http:ANY:/_healthz|http_call|service:frontend"
+    ],
+    "http:GET:/": [
+      "http:GET:/|http_call|service:frontend"
+    ],
+    "http:GET:/api/products": [
+      "http:GET:/api/products|http_call|service:frontend"
+    ],
+    "http:GET:/cart": [
+      "http:GET:/cart|http_call|service:frontend"
+    ],
+    "http:GET:/product/OLJCESPC7Z": [],
+    "http:GET:/product/{id}": [
+      "http:GET:/product/{id}|http_call|service:frontend"
+    ],
+    "http:HEAD:/": [
+      "http:HEAD:/|http_call|service:frontend"
+    ],
+    "http:POST:/cart": [
+      "http:POST:/cart|http_call|service:frontend"
+    ],
+    "service:adsvc": [],
+    "service:cartsvc": [
+      "service:cartsvc|queries|db:redis"
+    ],
+    "service:catalogsvc": [
+      "service:catalogsvc|reads_from|db:sql:<dynamic>"
+    ],
+    "service:checkoutsvc": [
+      "service:checkoutsvc|rpc_call|grpc:shop.Cart/EmptyCart",
+      "service:checkoutsvc|rpc_call|grpc:shop.Currency/Convert",
+      "service:checkoutsvc|rpc_call|grpc:shop.Email/SendConfirmation"
+    ],
+    "service:currencysvc": [
+      "service:currencysvc|rpc_call|grpc:shop.Currency/Convert"
+    ],
+    "service:emailsvc": [
+      "service:emailsvc|rpc_call|grpc:shop.Email/SendConfirmation"
+    ],
+    "service:frontend": [
+      "service:frontend|rpc_call|grpc:shop.Ads/GetAds",
+      "service:frontend|rpc_call|grpc:shop.Cart/AddItem",
+      "service:frontend|rpc_call|grpc:shop.Cart/GetCart",
+      "service:frontend|rpc_call|grpc:shop.Catalog/GetProduct",
+      "service:frontend|rpc_call|grpc:shop.Catalog/ListProducts"
+    ],
+    "service:loadgen": [
+      "service:loadgen|http_call|http:GET:/",
+      "service:loadgen|http_call|http:GET:/product/OLJCESPC7Z",
+      "service:loadgen|http_call|http:POST:/cart"
+    ],
+    "service:recommendsvc": [
+      "service:recommendsvc|rpc_call|grpc:shop.Catalog/ListProducts"
+    ]
+  }
+}

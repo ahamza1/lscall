@@ -1,0 +1,1533 @@
+{
+  "edgesById": {
+    "grpc:billing.Billing/Charge|rpc_call|service:go-billing": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "grpc:billing.Billing/Charge|rpc_call|service:go-billing",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "main.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 7,
+          "file": "proto/billing.proto",
+          "line": 8,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "source": "grpc:billing.Billing/Charge",
+      "target": "service:go-billing"
+    },
+    "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 6,
+          "file": "Controllers/LedgerController.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "source": "http:GET:/api/ledger/{id}",
+      "target": "service:dotnet-ledger"
+    },
+    "http:GET:/billing/charges/{id}|http_call|service:go-billing": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/billing/charges/{id}|http_call|service:go-billing",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 34,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "source": "http:GET:/billing/charges/{id}",
+      "target": "service:go-billing"
+    },
+    "http:GET:/orders/{id}|http_call|service:py-orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:GET:/orders/{id}|http_call|service:py-orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 34,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "source": "http:GET:/orders/{id}",
+      "target": "service:py-orders"
+    },
+    "http:POST:/billing/charges|http_call|service:go-billing": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/billing/charges|http_call|service:go-billing",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 33,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "source": "http:POST:/billing/charges",
+      "target": "service:go-billing"
+    },
+    "http:POST:/ledger/entries|http_call|service:dotnet-ledger": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/ledger/entries|http_call|service:dotnet-ledger",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "Program.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "source": "http:POST:/ledger/entries",
+      "target": "service:dotnet-ledger"
+    },
+    "http:POST:/notifications|http_call|service:java-notify": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/notifications|http_call|service:java-notify",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 17,
+          "repo": "java-notify"
+        }
+      ],
+      "repos": [
+        "java-notify"
+      ],
+      "source": "http:POST:/notifications",
+      "target": "service:java-notify"
+    },
+    "http:POST:/orders|http_call|service:py-orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "http:POST:/orders|http_call|service:py-orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 20,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "source": "http:POST:/orders",
+      "target": "service:py-orders"
+    },
+    "kafka:orders.created|consumes|service:go-billing": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:go-billing",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 12,
+          "file": "internal/events/events.go",
+          "line": 19,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "source": "kafka:orders.created",
+      "target": "service:go-billing"
+    },
+    "kafka:orders.created|consumes|service:java-notify": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:java-notify",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 18,
+          "repo": "java-notify"
+        }
+      ],
+      "repos": [
+        "java-notify"
+      ],
+      "source": "kafka:orders.created",
+      "target": "service:java-notify"
+    },
+    "kafka:payments.settled|consumes|service:dotnet-ledger": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:payments.settled|consumes|service:dotnet-ledger",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 9,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 26,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "source": "kafka:payments.settled",
+      "target": "service:dotnet-ledger"
+    },
+    "kafka:payments.settled|consumes|service:java-notify": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "kafka:payments.settled|consumes|service:java-notify",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 5,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 9,
+          "repo": "java-notify"
+        }
+      ],
+      "repos": [
+        "java-notify"
+      ],
+      "source": "kafka:payments.settled",
+      "target": "service:java-notify"
+    },
+    "queue:celery:send_receipt|consumes|service:py-orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "queue:celery:send_receipt|consumes|service:py-orders",
+      "kind": "consumes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/tasks.py",
+          "line": 8,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "source": "queue:celery:send_receipt",
+      "target": "service:py-orders"
+    },
+    "service:dotnet-ledger|http_call|http:POST:/notifications": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:dotnet-ledger|http_call|http:POST:/notifications",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "Clients/NotifyClient.cs",
+          "line": 17,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "resolvedFrom": [
+        ".env.example:1"
+      ],
+      "source": "service:dotnet-ledger",
+      "target": "http:POST:/notifications"
+    },
+    "service:dotnet-ledger|reads_from|db:sql:ledger_entries": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:dotnet-ledger|reads_from|db:sql:ledger_entries",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 27,
+          "file": "Controllers/LedgerController.cs",
+          "line": 21,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "rule": "dotnet/efcore-read",
+      "source": "service:dotnet-ledger",
+      "target": "db:sql:ledger_entries"
+    },
+    "service:dotnet-ledger|writes_to|db:sql:ledger_entries": {
+      "confidence": "exact",
+      "count": 2,
+      "id": "service:dotnet-ledger|writes_to|db:sql:ledger_entries",
+      "kind": "writes_to",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 13,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 32,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 5,
+          "file": "Program.cs",
+          "line": 20,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "rule": "dotnet/efcore-write",
+      "source": "service:dotnet-ledger",
+      "target": "db:sql:ledger_entries"
+    },
+    "service:go-billing|publishes|kafka:payments.settled": {
+      "ambiguityReason": "topic resolved via const settledTopic",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:go-billing|publishes|kafka:payments.settled",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 36,
+          "file": "internal/events/events.go",
+          "line": 44,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "source": "service:go-billing",
+      "target": "kafka:payments.settled"
+    },
+    "service:go-billing|reads_from|db:sql:payments": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:go-billing|reads_from|db:sql:payments",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 30,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "rule": "go/sql-read-context",
+      "source": "service:go-billing",
+      "target": "db:sql:payments"
+    },
+    "service:go-billing|writes_to|db:sql:payments": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:go-billing|writes_to|db:sql:payments",
+      "kind": "writes_to",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 24,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "rule": "go/sql-write-context",
+      "source": "service:go-billing",
+      "target": "db:sql:payments"
+    },
+    "service:java-notify|http_call|http:GET:/orders/{id}": {
+      "ambiguityReason": "@Value ordersUrl; spring property orders.url from src/main/resources/application.yml; path parameter(s) templated: id",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:java-notify|http_call|http:GET:/orders/{id}",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/OrdersClient.java",
+          "line": 16,
+          "repo": "java-notify"
+        }
+      ],
+      "repos": [
+        "java-notify"
+      ],
+      "resolvedFrom": [
+        "src/main/resources/application.yml:5"
+      ],
+      "source": "service:java-notify",
+      "target": "http:GET:/orders/{id}"
+    },
+    "service:java-notify|queries|db:sql:notifications": {
+      "confidence": "exact",
+      "count": 4,
+      "id": "service:java-notify|queries|db:sql:notifications",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/main/java/com/acme/notify/Notification.java",
+          "line": 8,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 19,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 22,
+          "repo": "java-notify"
+        },
+        {
+          "column": 9,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 11,
+          "repo": "java-notify"
+        }
+      ],
+      "repos": [
+        "java-notify"
+      ],
+      "rule": "jvm/jpa-entity",
+      "source": "service:java-notify",
+      "target": "db:sql:notifications"
+    },
+    "service:java-notify|rpc_call|grpc:billing.Billing/Charge": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:java-notify|rpc_call|grpc:billing.Billing/Charge",
+      "kind": "rpc_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "src/main/java/com/acme/notify/BillingClient.java",
+          "line": 21,
+          "repo": "java-notify"
+        }
+      ],
+      "repos": [
+        "java-notify"
+      ],
+      "source": "service:java-notify",
+      "target": "grpc:billing.Billing/Charge"
+    },
+    "service:py-orders|http_call|http:POST:/billing/charges": {
+      "ambiguityReason": "env BILLING_URL from .env.example",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:py-orders|http_call|http:POST:/billing/charges",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 22,
+          "file": "app/billing.py",
+          "line": 8,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "resolvedFrom": [
+        ".env.example:1"
+      ],
+      "source": "service:py-orders",
+      "target": "http:POST:/billing/charges"
+    },
+    "service:py-orders|http_call|saas:stripe": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|http_call|saas:stripe",
+      "kind": "http_call",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 27,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "rule": "python/stripe-python",
+      "source": "service:py-orders",
+      "target": "saas:stripe"
+    },
+    "service:py-orders|publishes|kafka:orders.created": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|publishes|kafka:orders.created",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/events.py",
+          "line": 13,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "source": "service:py-orders",
+      "target": "kafka:orders.created"
+    },
+    "service:py-orders|publishes|queue:celery:send_receipt": {
+      "ambiguityReason": "celery task name assumed to be the function name (send_receipt imported from .tasks)",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:py-orders|publishes|queue:celery:send_receipt",
+      "kind": "publishes",
+      "layer": "messaging",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 30,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "source": "service:py-orders",
+      "target": "queue:celery:send_receipt"
+    },
+    "service:py-orders|queries|db:sql:orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|queries|db:sql:orders",
+      "kind": "queries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/models.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "rule": "python/sqlalchemy-model",
+      "source": "service:py-orders",
+      "target": "db:sql:orders"
+    },
+    "service:py-orders|writes_to|cloud:s3:order-receipts": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|writes_to|cloud:s3:order-receipts",
+      "kind": "writes_to",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/tasks.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "rule": "python/boto3-s3-write",
+      "source": "service:py-orders",
+      "target": "cloud:s3:order-receipts"
+    },
+    "service:ts-web|http_call|http:GET:/orders/{id}": {
+      "ambiguityReason": "path parameter(s) templated: id",
+      "confidence": "inferred",
+      "count": 1,
+      "id": "service:ts-web|http_call|http:GET:/orders/{id}",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 12,
+          "repo": "ts-web"
+        }
+      ],
+      "repos": [
+        "ts-web"
+      ],
+      "source": "service:ts-web",
+      "target": "http:GET:/orders/{id}"
+    },
+    "service:ts-web|http_call|http:POST:/orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:ts-web|http_call|http:POST:/orders",
+      "kind": "http_call",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 7,
+          "repo": "ts-web"
+        }
+      ],
+      "repos": [
+        "ts-web"
+      ],
+      "source": "service:ts-web",
+      "target": "http:POST:/orders"
+    }
+  },
+  "incomingById": {
+    "cloud:s3:order-receipts": [
+      "service:py-orders|writes_to|cloud:s3:order-receipts"
+    ],
+    "db:sql:ledger_entries": [
+      "service:dotnet-ledger|reads_from|db:sql:ledger_entries",
+      "service:dotnet-ledger|writes_to|db:sql:ledger_entries"
+    ],
+    "db:sql:notifications": [
+      "service:java-notify|queries|db:sql:notifications"
+    ],
+    "db:sql:orders": [
+      "service:py-orders|queries|db:sql:orders"
+    ],
+    "db:sql:payments": [
+      "service:go-billing|reads_from|db:sql:payments",
+      "service:go-billing|writes_to|db:sql:payments"
+    ],
+    "grpc:billing.Billing/Charge": [
+      "service:java-notify|rpc_call|grpc:billing.Billing/Charge"
+    ],
+    "http:GET:/api/ledger/{id}": [],
+    "http:GET:/billing/charges/{id}": [],
+    "http:GET:/orders/{id}": [
+      "service:java-notify|http_call|http:GET:/orders/{id}",
+      "service:ts-web|http_call|http:GET:/orders/{id}"
+    ],
+    "http:POST:/billing/charges": [
+      "service:py-orders|http_call|http:POST:/billing/charges"
+    ],
+    "http:POST:/ledger/entries": [],
+    "http:POST:/notifications": [
+      "service:dotnet-ledger|http_call|http:POST:/notifications"
+    ],
+    "http:POST:/orders": [
+      "service:ts-web|http_call|http:POST:/orders"
+    ],
+    "kafka:orders.created": [
+      "service:py-orders|publishes|kafka:orders.created"
+    ],
+    "kafka:payments.settled": [
+      "service:go-billing|publishes|kafka:payments.settled"
+    ],
+    "queue:celery:send_receipt": [
+      "service:py-orders|publishes|queue:celery:send_receipt"
+    ],
+    "saas:stripe": [
+      "service:py-orders|http_call|saas:stripe"
+    ],
+    "service:dotnet-ledger": [
+      "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger",
+      "http:POST:/ledger/entries|http_call|service:dotnet-ledger",
+      "kafka:payments.settled|consumes|service:dotnet-ledger"
+    ],
+    "service:go-billing": [
+      "grpc:billing.Billing/Charge|rpc_call|service:go-billing",
+      "http:GET:/billing/charges/{id}|http_call|service:go-billing",
+      "http:POST:/billing/charges|http_call|service:go-billing",
+      "kafka:orders.created|consumes|service:go-billing"
+    ],
+    "service:java-notify": [
+      "http:POST:/notifications|http_call|service:java-notify",
+      "kafka:orders.created|consumes|service:java-notify",
+      "kafka:payments.settled|consumes|service:java-notify"
+    ],
+    "service:py-orders": [
+      "http:GET:/orders/{id}|http_call|service:py-orders",
+      "http:POST:/orders|http_call|service:py-orders",
+      "queue:celery:send_receipt|consumes|service:py-orders"
+    ],
+    "service:ts-web": []
+  },
+  "meta": {
+    "contentDigest": "8cc7e9b0c99fe7345351c40851776f778fbea04f84e152a4966d8db7a9a24579",
+    "coverage": {
+      "filesScanned": 26,
+      "unresolvedCount": 0
+    },
+    "federation": {
+      "conflicts": [],
+      "repos": [
+        "dotnet-ledger",
+        "go-billing",
+        "java-notify",
+        "py-orders",
+        "ts-web"
+      ],
+      "sourceArtifacts": [
+        {
+          "contentDigest": "ab6dfd90d4c1e95d9211d8c38e0873538c4ce5d92327f5eaadb8ad562ff6ecfb",
+          "path": "dotnet-ledger.json",
+          "repo": "dotnet-ledger"
+        },
+        {
+          "contentDigest": "6dc934995242cc6b3ad98fcc85cce373507fab35164190f795399dceb7d163c7",
+          "path": "go-billing.json",
+          "repo": "go-billing"
+        },
+        {
+          "contentDigest": "83fb2f56631f368205a2b4f7dab87cc95ce1bba4a8543af2306c769d73f98bac",
+          "path": "java-notify.json",
+          "repo": "java-notify"
+        },
+        {
+          "contentDigest": "bbd1743398d0d44d184bcd068cdacf0f99068977139fc3c2e0f0522073977e16",
+          "path": "py-orders.json",
+          "repo": "py-orders"
+        },
+        {
+          "contentDigest": "33f3802382b172984ed21ceae64fb6fa80b3bd57fa463cc437155bbe905c5897",
+          "path": "ts-web.json",
+          "repo": "ts-web"
+        }
+      ],
+      "warnings": [
+        "orphans: 0 unmatched call target(s) with no server/consumer in any repo, 3 endpoint(s)/topic(s) nobody calls"
+      ]
+    },
+    "generatedAt": "1970-01-01T00:00:00.000Z",
+    "languages": [
+      "cs",
+      "go",
+      "java",
+      "kotlin",
+      "py"
+    ],
+    "schemaVersion": 2,
+    "toolVersion": "0.1.0"
+  },
+  "nodesById": {
+    "cloud:s3:order-receipts": {
+      "confidence": "exact",
+      "id": "cloud:s3:order-receipts",
+      "kind": "cloud_resource",
+      "label": "S3 order-receipts",
+      "layer": "cloud",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/tasks.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "rule": "python/boto3-s3-write"
+      },
+      "repos": [
+        "py-orders"
+      ],
+      "service": "s3"
+    },
+    "db:sql:ledger_entries": {
+      "confidence": "exact",
+      "id": "db:sql:ledger_entries",
+      "kind": "table",
+      "label": "SQL ledger_entries",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 27,
+          "file": "Controllers/LedgerController.cs",
+          "line": 21,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 13,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 32,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 5,
+          "file": "Program.cs",
+          "line": 20,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "meta": {
+        "rule": "dotnet/efcore-read"
+      },
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "service": "sql"
+    },
+    "db:sql:notifications": {
+      "confidence": "exact",
+      "id": "db:sql:notifications",
+      "kind": "table",
+      "label": "SQL notifications",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 1,
+          "file": "src/main/java/com/acme/notify/Notification.java",
+          "line": 8,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 19,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 22,
+          "repo": "java-notify"
+        },
+        {
+          "column": 9,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 11,
+          "repo": "java-notify"
+        }
+      ],
+      "meta": {
+        "rule": "jvm/jpa-entity"
+      },
+      "repos": [
+        "java-notify"
+      ],
+      "service": "sql"
+    },
+    "db:sql:orders": {
+      "confidence": "exact",
+      "id": "db:sql:orders",
+      "kind": "table",
+      "label": "SQL orders",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/models.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "rule": "python/sqlalchemy-model"
+      },
+      "repos": [
+        "py-orders"
+      ],
+      "service": "sql"
+    },
+    "db:sql:payments": {
+      "confidence": "exact",
+      "id": "db:sql:payments",
+      "kind": "table",
+      "label": "SQL payments",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 24,
+          "repo": "go-billing"
+        },
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 30,
+          "repo": "go-billing"
+        }
+      ],
+      "meta": {
+        "rule": "go/sql-write-context"
+      },
+      "repos": [
+        "go-billing"
+      ],
+      "service": "sql"
+    },
+    "grpc:billing.Billing/Charge": {
+      "confidence": "exact",
+      "id": "grpc:billing.Billing/Charge",
+      "kind": "rpc",
+      "label": "billing.Billing/Charge",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 2,
+          "file": "main.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 7,
+          "file": "proto/billing.proto",
+          "line": 8,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing",
+        "java-notify"
+      ],
+      "service": "go-billing"
+    },
+    "http:GET:/api/ledger/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/api/ledger/{id}",
+      "kind": "route",
+      "label": "GET /api/ledger/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 6,
+          "file": "Controllers/LedgerController.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "service": "dotnet-ledger"
+    },
+    "http:GET:/billing/charges/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/billing/charges/{id}",
+      "kind": "route",
+      "label": "GET /billing/charges/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 34,
+          "repo": "go-billing"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "repos": [
+        "go-billing"
+      ],
+      "service": "go-billing"
+    },
+    "http:GET:/orders/{id}": {
+      "confidence": "exact",
+      "id": "http:GET:/orders/{id}",
+      "kind": "route",
+      "label": "GET /orders/{id}",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 34,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "method": "GET"
+      },
+      "repos": [
+        "java-notify",
+        "py-orders",
+        "ts-web"
+      ],
+      "service": "py-orders"
+    },
+    "http:POST:/billing/charges": {
+      "confidence": "exact",
+      "id": "http:POST:/billing/charges",
+      "kind": "route",
+      "label": "POST /billing/charges",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 33,
+          "repo": "go-billing"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "repos": [
+        "go-billing",
+        "py-orders"
+      ],
+      "service": "go-billing"
+    },
+    "http:POST:/ledger/entries": {
+      "confidence": "exact",
+      "id": "http:POST:/ledger/entries",
+      "kind": "route",
+      "label": "POST /ledger/entries",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "Program.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "service": "dotnet-ledger"
+    },
+    "http:POST:/notifications": {
+      "confidence": "exact",
+      "id": "http:POST:/notifications",
+      "kind": "route",
+      "label": "POST /notifications",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 17,
+          "repo": "java-notify"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "repos": [
+        "dotnet-ledger",
+        "java-notify"
+      ],
+      "service": "java-notify"
+    },
+    "http:POST:/orders": {
+      "confidence": "exact",
+      "id": "http:POST:/orders",
+      "kind": "route",
+      "label": "POST /orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 20,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      },
+      "repos": [
+        "py-orders",
+        "ts-web"
+      ],
+      "service": "py-orders"
+    },
+    "kafka:orders.created": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "layer": "messaging",
+      "locations": [],
+      "repos": [
+        "go-billing",
+        "java-notify",
+        "py-orders"
+      ],
+      "service": "kafka"
+    },
+    "kafka:payments.settled": {
+      "confidence": "exact",
+      "groupKey": "kafka",
+      "id": "kafka:payments.settled",
+      "kind": "queue",
+      "label": "payments.settled",
+      "layer": "messaging",
+      "locations": [],
+      "repos": [
+        "dotnet-ledger",
+        "go-billing",
+        "java-notify"
+      ],
+      "service": "kafka"
+    },
+    "queue:celery:send_receipt": {
+      "confidence": "exact",
+      "id": "queue:celery:send_receipt",
+      "kind": "queue",
+      "label": "send_receipt",
+      "layer": "messaging",
+      "locations": [],
+      "repos": [
+        "py-orders"
+      ],
+      "service": "celery"
+    },
+    "saas:stripe": {
+      "confidence": "exact",
+      "id": "saas:stripe",
+      "kind": "external_api",
+      "label": "Stripe API",
+      "layer": "saas",
+      "locations": [
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 27,
+          "repo": "py-orders"
+        }
+      ],
+      "meta": {
+        "rule": "python/stripe-python"
+      },
+      "repos": [
+        "py-orders"
+      ],
+      "service": "stripe"
+    },
+    "service:dotnet-ledger": {
+      "confidence": "exact",
+      "id": "service:dotnet-ledger",
+      "kind": "service",
+      "label": "dotnet-ledger",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "Clients/NotifyClient.cs",
+          "line": 17,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 6,
+          "file": "Controllers/LedgerController.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 27,
+          "file": "Controllers/LedgerController.cs",
+          "line": 21,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 9,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 26,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 13,
+          "file": "Messaging/PaymentsConsumer.cs",
+          "line": 32,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 1,
+          "file": "Program.cs",
+          "line": 18,
+          "repo": "dotnet-ledger"
+        },
+        {
+          "column": 5,
+          "file": "Program.cs",
+          "line": 20,
+          "repo": "dotnet-ledger"
+        }
+      ],
+      "repos": [
+        "dotnet-ledger"
+      ],
+      "service": "dotnet-ledger"
+    },
+    "service:go-billing": {
+      "confidence": "exact",
+      "id": "service:go-billing",
+      "kind": "service",
+      "label": "go-billing",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 12,
+          "file": "internal/events/events.go",
+          "line": 19,
+          "repo": "go-billing"
+        },
+        {
+          "column": 36,
+          "file": "internal/events/events.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 24,
+          "repo": "go-billing"
+        },
+        {
+          "column": 9,
+          "file": "internal/store/store.go",
+          "line": 30,
+          "repo": "go-billing"
+        },
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 33,
+          "repo": "go-billing"
+        },
+        {
+          "column": 3,
+          "file": "main.go",
+          "line": 34,
+          "repo": "go-billing"
+        },
+        {
+          "column": 2,
+          "file": "main.go",
+          "line": 44,
+          "repo": "go-billing"
+        },
+        {
+          "column": 7,
+          "file": "proto/billing.proto",
+          "line": 8,
+          "repo": "go-billing"
+        }
+      ],
+      "repos": [
+        "go-billing"
+      ],
+      "service": "go-billing"
+    },
+    "service:java-notify": {
+      "confidence": "exact",
+      "id": "service:java-notify",
+      "kind": "service",
+      "label": "java-notify",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 25,
+          "file": "src/main/java/com/acme/notify/BillingClient.java",
+          "line": 21,
+          "repo": "java-notify"
+        },
+        {
+          "column": 1,
+          "file": "src/main/java/com/acme/notify/Notification.java",
+          "line": 8,
+          "repo": "java-notify"
+        },
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 17,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/NotificationController.java",
+          "line": 19,
+          "repo": "java-notify"
+        },
+        {
+          "column": 3,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 18,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/java/com/acme/notify/OrderEventsListener.java",
+          "line": 22,
+          "repo": "java-notify"
+        },
+        {
+          "column": 12,
+          "file": "src/main/java/com/acme/notify/OrdersClient.java",
+          "line": 16,
+          "repo": "java-notify"
+        },
+        {
+          "column": 5,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 9,
+          "repo": "java-notify"
+        },
+        {
+          "column": 9,
+          "file": "src/main/kotlin/com/acme/notify/PaymentsListener.kt",
+          "line": 11,
+          "repo": "java-notify"
+        },
+        {
+          "column": 7,
+          "file": "src/main/proto/billing.proto",
+          "line": 9,
+          "repo": "java-notify"
+        }
+      ],
+      "repos": [
+        "java-notify"
+      ],
+      "service": "java-notify"
+    },
+    "service:py-orders": {
+      "confidence": "exact",
+      "id": "service:py-orders",
+      "kind": "service",
+      "label": "py-orders",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 22,
+          "file": "app/billing.py",
+          "line": 8,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/events.py",
+          "line": 13,
+          "repo": "py-orders"
+        },
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 20,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 27,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/main.py",
+          "line": 30,
+          "repo": "py-orders"
+        },
+        {
+          "column": 1,
+          "file": "app/main.py",
+          "line": 34,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/models.py",
+          "line": 10,
+          "repo": "py-orders"
+        },
+        {
+          "column": 1,
+          "file": "app/tasks.py",
+          "line": 8,
+          "repo": "py-orders"
+        },
+        {
+          "column": 5,
+          "file": "app/tasks.py",
+          "line": 10,
+          "repo": "py-orders"
+        }
+      ],
+      "repos": [
+        "py-orders"
+      ],
+      "service": "py-orders"
+    },
+    "service:ts-web": {
+      "confidence": "exact",
+      "id": "service:ts-web",
+      "kind": "service",
+      "label": "ts-web",
+      "layer": "domain",
+      "locations": [
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 7,
+          "repo": "ts-web"
+        },
+        {
+          "column": 21,
+          "file": "src/api.ts",
+          "line": 12,
+          "repo": "ts-web"
+        }
+      ],
+      "repos": [
+        "ts-web"
+      ],
+      "service": "ts-web"
+    }
+  },
+  "outgoingById": {
+    "cloud:s3:order-receipts": [],
+    "db:sql:ledger_entries": [],
+    "db:sql:notifications": [],
+    "db:sql:orders": [],
+    "db:sql:payments": [],
+    "grpc:billing.Billing/Charge": [
+      "grpc:billing.Billing/Charge|rpc_call|service:go-billing"
+    ],
+    "http:GET:/api/ledger/{id}": [
+      "http:GET:/api/ledger/{id}|http_call|service:dotnet-ledger"
+    ],
+    "http:GET:/billing/charges/{id}": [
+      "http:GET:/billing/charges/{id}|http_call|service:go-billing"
+    ],
+    "http:GET:/orders/{id}": [
+      "http:GET:/orders/{id}|http_call|service:py-orders"
+    ],
+    "http:POST:/billing/charges": [
+      "http:POST:/billing/charges|http_call|service:go-billing"
+    ],
+    "http:POST:/ledger/entries": [
+      "http:POST:/ledger/entries|http_call|service:dotnet-ledger"
+    ],
+    "http:POST:/notifications": [
+      "http:POST:/notifications|http_call|service:java-notify"
+    ],
+    "http:POST:/orders": [
+      "http:POST:/orders|http_call|service:py-orders"
+    ],
+    "kafka:orders.created": [
+      "kafka:orders.created|consumes|service:go-billing",
+      "kafka:orders.created|consumes|service:java-notify"
+    ],
+    "kafka:payments.settled": [
+      "kafka:payments.settled|consumes|service:dotnet-ledger",
+      "kafka:payments.settled|consumes|service:java-notify"
+    ],
+    "queue:celery:send_receipt": [
+      "queue:celery:send_receipt|consumes|service:py-orders"
+    ],
+    "saas:stripe": [],
+    "service:dotnet-ledger": [
+      "service:dotnet-ledger|http_call|http:POST:/notifications",
+      "service:dotnet-ledger|reads_from|db:sql:ledger_entries",
+      "service:dotnet-ledger|writes_to|db:sql:ledger_entries"
+    ],
+    "service:go-billing": [
+      "service:go-billing|publishes|kafka:payments.settled",
+      "service:go-billing|reads_from|db:sql:payments",
+      "service:go-billing|writes_to|db:sql:payments"
+    ],
+    "service:java-notify": [
+      "service:java-notify|http_call|http:GET:/orders/{id}",
+      "service:java-notify|queries|db:sql:notifications",
+      "service:java-notify|rpc_call|grpc:billing.Billing/Charge"
+    ],
+    "service:py-orders": [
+      "service:py-orders|http_call|http:POST:/billing/charges",
+      "service:py-orders|http_call|saas:stripe",
+      "service:py-orders|publishes|kafka:orders.created",
+      "service:py-orders|publishes|queue:celery:send_receipt",
+      "service:py-orders|queries|db:sql:orders",
+      "service:py-orders|writes_to|cloud:s3:order-receipts"
+    ],
+    "service:ts-web": [
+      "service:ts-web|http_call|http:GET:/orders/{id}",
+      "service:ts-web|http_call|http:POST:/orders"
+    ]
+  }
+}

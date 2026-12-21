@@ -1,0 +1,181 @@
+{
+  "meta": {
+    "schemaVersion": 2,
+    "generatedAt": "2026-12-01T00:00:00.000Z",
+    "commitSha": "aaa111",
+    "contentDigest": "digest-web",
+    "toolVersion": "1.5.0",
+    "coverage": {
+      "filesScanned": 3,
+      "unresolvedCount": 1
+    }
+  },
+  "nodesById": {
+    "http:ANY:<dynamic>": {
+      "id": "http:ANY:<dynamic>",
+      "kind": "route",
+      "label": "<dynamic>",
+      "service": "unknown",
+      "confidence": "dynamic",
+      "locations": [],
+      "layer": "domain"
+    },
+    "http:GET:/legacy": {
+      "id": "http:GET:/legacy",
+      "kind": "route",
+      "label": "GET /legacy",
+      "service": "unknown",
+      "confidence": "exact",
+      "locations": [],
+      "layer": "domain",
+      "meta": {
+        "method": "GET"
+      }
+    },
+    "http:GET:/orders/{id}": {
+      "id": "http:GET:/orders/{id}",
+      "kind": "route",
+      "label": "GET /orders/{id}",
+      "service": "unknown",
+      "confidence": "exact",
+      "locations": [],
+      "layer": "domain",
+      "meta": {
+        "method": "GET"
+      }
+    },
+    "http:POST:/orders": {
+      "id": "http:POST:/orders",
+      "kind": "route",
+      "label": "POST /orders",
+      "service": "unknown",
+      "confidence": "inferred",
+      "locations": [],
+      "layer": "domain",
+      "meta": {
+        "method": "POST"
+      }
+    },
+    "service:web": {
+      "id": "service:web",
+      "kind": "service",
+      "label": "web",
+      "service": "web",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "ts-web",
+          "file": "src/index.ts",
+          "line": 1,
+          "column": 1
+        }
+      ],
+      "layer": "domain"
+    }
+  },
+  "edgesById": {
+    "service:web|http_call|http:ANY:<dynamic>": {
+      "source": "service:web",
+      "kind": "http_call",
+      "target": "http:ANY:<dynamic>",
+      "confidence": "dynamic",
+      "locations": [
+        {
+          "repo": "ts-web",
+          "file": "src/api.ts",
+          "line": 40,
+          "column": 3
+        }
+      ],
+      "count": 1,
+      "layer": "domain",
+      "ambiguityReason": "url built at runtime",
+      "id": "service:web|http_call|http:ANY:<dynamic>"
+    },
+    "service:web|http_call|http:GET:/legacy": {
+      "source": "service:web",
+      "kind": "http_call",
+      "target": "http:GET:/legacy",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "ts-web",
+          "file": "src/legacy.ts",
+          "line": 5,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "layer": "domain",
+      "id": "service:web|http_call|http:GET:/legacy"
+    },
+    "service:web|http_call|http:GET:/orders/{id}": {
+      "source": "service:web",
+      "kind": "http_call",
+      "target": "http:GET:/orders/{id}",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "ts-web",
+          "file": "src/api.ts",
+          "line": 20,
+          "column": 3
+        },
+        {
+          "repo": "ts-web",
+          "file": "src/api.ts",
+          "line": 30,
+          "column": 3
+        }
+      ],
+      "count": 2,
+      "layer": "domain",
+      "id": "service:web|http_call|http:GET:/orders/{id}"
+    },
+    "service:web|http_call|http:POST:/orders": {
+      "source": "service:web",
+      "kind": "http_call",
+      "target": "http:POST:/orders",
+      "confidence": "inferred",
+      "locations": [
+        {
+          "repo": "ts-web",
+          "file": "src/api.ts",
+          "line": 10,
+          "column": 3
+        }
+      ],
+      "count": 1,
+      "layer": "domain",
+      "ambiguityReason": "method inferred from default",
+      "id": "service:web|http_call|http:POST:/orders"
+    }
+  },
+  "outgoingById": {
+    "service:web": [
+      "service:web|http_call|http:ANY:<dynamic>",
+      "service:web|http_call|http:GET:/legacy",
+      "service:web|http_call|http:GET:/orders/{id}",
+      "service:web|http_call|http:POST:/orders"
+    ],
+    "http:POST:/orders": [],
+    "http:GET:/orders/{id}": [],
+    "http:GET:/legacy": [],
+    "http:ANY:<dynamic>": []
+  },
+  "incomingById": {
+    "service:web": [],
+    "http:POST:/orders": [
+      "service:web|http_call|http:POST:/orders"
+    ],
+    "http:GET:/orders/{id}": [
+      "service:web|http_call|http:GET:/orders/{id}"
+    ],
+    "http:GET:/legacy": [
+      "service:web|http_call|http:GET:/legacy"
+    ],
+    "http:ANY:<dynamic>": [
+      "service:web|http_call|http:ANY:<dynamic>"
+    ]
+  }
+}

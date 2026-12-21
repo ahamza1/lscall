@@ -1,0 +1,107 @@
+{
+  "meta": {
+    "schemaVersion": 1,
+    "generatedAt": "2026-12-02T00:00:00.000Z",
+    "contentDigest": "digest-billing",
+    "toolVersion": "1.0.0",
+    "coverage": {
+      "filesScanned": 2,
+      "unresolvedCount": 0
+    }
+  },
+  "nodesById": {
+    "http:POST:/billing/charges": {
+      "id": "http:POST:/billing/charges",
+      "kind": "route",
+      "label": "POST /billing/charges",
+      "service": "billing",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "go-billing",
+          "file": "main.go",
+          "line": 22,
+          "column": 1
+        }
+      ],
+      "meta": {
+        "method": "POST"
+      }
+    },
+    "kafka:orders.created": {
+      "id": "kafka:orders.created",
+      "kind": "queue",
+      "label": "orders.created",
+      "service": "kafka",
+      "confidence": "exact",
+      "locations": [],
+      "groupKey": "kafka"
+    },
+    "service:billing": {
+      "id": "service:billing",
+      "kind": "service",
+      "label": "billing",
+      "service": "billing",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "go-billing",
+          "file": "main.go",
+          "line": 1,
+          "column": 1
+        }
+      ]
+    }
+  },
+  "edgesById": {
+    "http:POST:/billing/charges|http_call|service:billing": {
+      "source": "http:POST:/billing/charges",
+      "kind": "http_call",
+      "target": "service:billing",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "go-billing",
+          "file": "main.go",
+          "line": 22,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "id": "http:POST:/billing/charges|http_call|service:billing"
+    },
+    "kafka:orders.created|consumes|service:billing": {
+      "source": "kafka:orders.created",
+      "kind": "consumes",
+      "target": "service:billing",
+      "confidence": "exact",
+      "locations": [
+        {
+          "repo": "go-billing",
+          "file": "consumer.go",
+          "line": 14,
+          "column": 1
+        }
+      ],
+      "count": 1,
+      "id": "kafka:orders.created|consumes|service:billing"
+    }
+  },
+  "outgoingById": {
+    "service:billing": [],
+    "http:POST:/billing/charges": [
+      "http:POST:/billing/charges|http_call|service:billing"
+    ],
+    "kafka:orders.created": [
+      "kafka:orders.created|consumes|service:billing"
+    ]
+  },
+  "incomingById": {
+    "service:billing": [
+      "http:POST:/billing/charges|http_call|service:billing",
+      "kafka:orders.created|consumes|service:billing"
+    ],
+    "http:POST:/billing/charges": [],
+    "kafka:orders.created": []
+  }
+}

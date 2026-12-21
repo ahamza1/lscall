@@ -1,0 +1,18 @@
+services:
+  orders-api:
+    build: ./packages/orders-api
+    environment:
+      REDIS_URL: redis://redis:6379
+      SENTRY_DSN: ""
+    ports:
+      - "3000:3000"
+  notifications-worker:
+    build: ./packages/notifications-worker
+    environment:
+      - ORDERS_API_URL=http://orders-api:3000
+  files-svc:
+    build: ./packages/files-svc
+  redis:
+    image: redis:7
+  kafka:
+    image: bitnami/kafka:3.7

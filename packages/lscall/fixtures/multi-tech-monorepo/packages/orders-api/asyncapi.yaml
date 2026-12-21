@@ -1,0 +1,22 @@
+asyncapi: "2.6.0"
+info:
+  title: Orders Events
+  version: "1.0.0"
+servers:
+  production:
+    url: kafka:9092
+    protocol: kafka
+channels:
+  orders.created:
+    # AsyncAPI v2: `subscribe` describes messages this application SENDS (others subscribe to them).
+    subscribe:
+      operationId: publishOrderCreated
+      message:
+        name: OrderCreated
+        payload:
+          type: object
+          properties:
+            orderId:
+              type: string
+            totalCents:
+              type: integer

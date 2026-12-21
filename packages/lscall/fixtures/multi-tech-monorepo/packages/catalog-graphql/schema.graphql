@@ -1,0 +1,15 @@
+type Product {
+  id: ID!
+  name: String!
+  priceCents: Int!
+  stock: Int!
+}
+
+type Query {
+  product(id: ID!): Product
+  products(limit: Int = 20): [Product!]!
+}
+
+type Mutation {
+  updateStock(id: ID!, delta: Int!): Product!
+}

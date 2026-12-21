@@ -1,0 +1,72 @@
+{
+  "name": "lscall",
+  "version": "0.1.0",
+  "description": "Deterministic static analysis of cross-boundary calls with a single-file HTML mindmap viewer",
+  "homepage": "https://github.com/ahamza1/lscall#readme",
+  "bugs": {
+    "url": "https://github.com/ahamza1/lscall/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahamza1/lscall.git",
+    "directory": "packages/lscall"
+  },
+  "author": "ahamza1",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "lscall": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "!dist/exporter/client",
+    "rules",
+    "grammars",
+    "grammars.json",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "sync-grammars": "node ../../scripts/sync-grammars.mjs",
+    "build": "node ../../scripts/sync-grammars.mjs && node scripts/build-client.mjs && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "node scripts/build-client.mjs && tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "ts-morph": "^24.0.0",
+    "web-tree-sitter": "^0.25.10",
+    "yaml": "^2.6.0"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "tree-sitter-wasms": "0.1.13",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "peerDependencies": {
+    "@lscall/grammar-kotlin": "^0.1.0",
+    "@lscall/grammar-csharp": "^0.1.0",
+    "@lscall/grammar-ruby": "^0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@lscall/grammar-kotlin": {
+      "optional": true
+    },
+    "@lscall/grammar-csharp": {
+      "optional": true
+    },
+    "@lscall/grammar-ruby": {
+      "optional": true
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

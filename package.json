@@ -1,0 +1,18 @@
+{
+  "name": "lscall-monorepo",
+  "private": true,
+  "description": "Monorepo for lscall (core CLI) and its optional grammar packs",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "sync-grammars": "node scripts/sync-grammars.mjs",
+    "build": "npm run build -w lscall",
+    "test": "npm test -w lscall",
+    "typecheck": "npm run typecheck -w lscall"
+  }
+}

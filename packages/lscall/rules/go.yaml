@@ -1,0 +1,1033 @@
+# Built-in rule pack: Go data / cloud / SaaS SDKs (Phase 3, M2).
+#
+# Facts come from the Go tree-sitter extractor (src/extractors/languages/go.ts):
+#   - importPrefix matches the Go import path (`database/sql`, `github.com/jackc/pgx/v5/pgxpool`, ...).
+#   - a binding is a local created from an import (`db, err := sql.Open(...)` -> ctorName Open,
+#     `client := s3.NewFromConfig(cfg)` -> NewFromConfig), derived from a bound local
+#     (`tx, _ := db.Begin()`), or a parameter / struct field typed `*pkg.T` (ctorName T, e.g. `*sql.DB`
+#     -> DB). Struct fields are reached as `recv.field.Method(...)`.
+#   - calls rooted at an import have the function as calleePath (`sql.Open(...)` -> ["Open"]), so
+#     catch-all patterns (`*`) need a `constructor` constraint to skip package-level functions.
+#   - Go composite literals are "new" views: `&s3.PutObjectInput{Bucket: aws.String("b")}` as argN
+#     lets `argN.Bucket` read the field; `aws.String(...)` / `string(...)` wrappers are transparent.
+#
+# Canonical ids (src/core/canonical.ts): db:sql:<table> (lower-cased), db:redis, db:dynamodb:<table>,
+# cloud:s3:<bucket> (bucket as written), queue:sqs:<queue>, queue:sns:<topic>, saas:stripe.
+#
+# Known grammar gaps (documented, not worked around):
+# - SQL read vs write is decided by the leading verb of a *literal* statement (argLiteral pattern);
+#   statements that do not resolve statically (string building, query builders such as squirrel)
+#   produce no edge (argLiteral needs a resolvable string).
+# - Context-taking variants put the SQL in arg1 (QueryContext(ctx, sql)); they are separate rules.
+# - CTEs (`WITH x AS (...) INSERT ...`) are classified as reads.
+# - stripe-go: resource packages (`paymentintent.New(params)`) are package-level calls; the
+#   `client.API` form (`sc.PaymentIntents.New(...)`) is matched with `*.<verb>`. Constructing
+#   `client.New(key, nil)` also matches (it is still a Stripe dependency).
+pack: go
+version: "1.0.0"
+description: Go database/sql, pgx, sqlx, go-redis, aws-sdk-go-v2 (S3, SQS, SNS, DynamoDB, Lambda, Bedrock, Secrets Manager, EventBridge, Kinesis, Firehose), stripe-go, LLM SDKs, MongoDB, RabbitMQ, GCP Pub/Sub, Azure SDKs.
+languages: [go]
+rules:
+  # ================================================================== database/sql
+  - id: sql-read
+    description: "database/sql db|tx.Query|QueryRow|Prepare(\"SELECT ... FROM payments\") -> reads db:sql:payments"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: database/sql
+      callPattern: "Query|QueryRow|Prepare"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sql-write
+    description: "database/sql db|tx.Exec|Query|QueryRow(\"INSERT INTO payments ...\") -> writes db:sql:payments"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: database/sql
+      callPattern: "Exec|Query|QueryRow|Prepare"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sql-read-context
+    description: "database/sql db|tx.QueryContext|QueryRowContext|PrepareContext(ctx, \"SELECT ...\") -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: database/sql
+      callPattern: "QueryContext|QueryRowContext|PrepareContext"
+      argLiteral: { index: 1, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sql-write-context
+    description: "database/sql db|tx.ExecContext|QueryContext|QueryRowContext(ctx, \"INSERT ...\") -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: database/sql
+      callPattern: "ExecContext|QueryContext|QueryRowContext|PrepareContext"
+      argLiteral: { index: 1, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== pgx (v4/v5, pgxpool) — SQL is arg1 (ctx first)
+  - id: pgx-read
+    description: "pgx conn|pool|tx.Query|QueryRow(ctx, \"SELECT ...\") -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/jackc/pgx
+      callPattern: "Query|QueryRow|Prepare"
+      argLiteral: { index: 1, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: pgx-write
+    description: "pgx conn|pool|tx.Exec|Query|QueryRow(ctx, \"INSERT ...\") -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/jackc/pgx
+      callPattern: "Exec|Query|QueryRow"
+      argLiteral: { index: 1, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|MERGE|merge)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== sqlx
+  - id: sqlx-select
+    description: "sqlx db.Select|Get(&dest, \"SELECT ...\") -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/jmoiron/sqlx
+      callPattern: "Select|Get"
+      argLiteral: { index: 1 }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlx-exec
+    description: "sqlx db.Exec|NamedExec|MustExec(\"INSERT ...\") -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/jmoiron/sqlx
+      callPattern: "Exec|NamedExec|MustExec"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== go-redis (v8 github.com/go-redis/redis, v9 github.com/redis/go-redis)
+  - id: go-redis-command
+    description: "go-redis client.<command>(ctx, ...) -> db:redis"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [github.com/redis/go-redis, github.com/go-redis/redis]
+      constructor: [NewClient, NewClusterClient, NewUniversalClient, NewFailoverClient, Client, ClusterClient, UniversalClient]
+      callPattern: "*"
+      # pub/sub + streams are queue:redis:<name> (semantic facts in languages/go.ts), not db:redis
+      notCallPattern: "Publish|SPublish|Subscribe|PSubscribe|SSubscribe|XAdd|XRead|XReadGroup"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  # ================================================================== aws-sdk-go-v2: S3
+  - id: aws-s3-write
+    description: "s3 client.PutObject|CopyObject|DeleteObject(s)(ctx, &s3.XInput{Bucket: aws.String(\"b\")}) -> writes cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/s3
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "PutObject|CopyObject|DeleteObject|DeleteObjects|CreateMultipartUpload|UploadPart|CompleteMultipartUpload"
+    capture:
+      bucket: "arg1.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-read
+    description: "s3 client.GetObject|HeadObject|ListObjectsV2(ctx, &s3.XInput{Bucket}) -> reads cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/s3
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "GetObject|HeadObject|ListObjects|ListObjectsV2|HeadBucket|GetObjectAttributes"
+    capture:
+      bucket: "arg1.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  - id: aws-s3-manager-upload
+    description: "s3 manager uploader.Upload(ctx, &s3.PutObjectInput{Bucket}) -> writes cloud:s3:<bucket>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/feature/s3/manager
+      constructor: [NewUploader, Uploader]
+      callPattern: Upload
+    capture:
+      bucket: "arg1.Bucket"
+    target:
+      idTemplate: "cloud:s3:{bucket}"
+      fallbackIdTemplate: "cloud:s3"
+      label: "S3 {bucket}"
+
+  # ================================================================== aws-sdk-go-v2: SQS / SNS
+  - id: aws-sqs-send
+    description: "sqs client.SendMessage|SendMessageBatch(ctx, &sqs.XInput{QueueUrl}) -> publishes queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/sqs
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "SendMessage|SendMessageBatch"
+    capture:
+      queue: "arg1.QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sqs-receive
+    description: "sqs client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl}) -> consumes queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/sqs
+      constructor: [NewFromConfig, New, Client]
+      callPattern: ReceiveMessage
+    capture:
+      queue: "arg1.QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sns-publish
+    description: "sns client.Publish|PublishBatch(ctx, &sns.PublishInput{TopicArn}) -> publishes queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/sns
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "Publish|PublishBatch"
+    capture:
+      topic: "arg1.TopicArn|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  # ================================================================== aws-sdk-go-v2: DynamoDB
+  - id: dynamodb-read
+    description: "dynamodb client.GetItem|Query|Scan(ctx, &dynamodb.XInput{TableName}) -> reads db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/dynamodb
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "GetItem|Query|Scan|DescribeTable"
+    capture:
+      table: "arg1.TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  - id: dynamodb-write
+    description: "dynamodb client.PutItem|UpdateItem|DeleteItem(ctx, &dynamodb.XInput{TableName}) -> writes db:dynamodb:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/dynamodb
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "PutItem|UpdateItem|DeleteItem"
+    capture:
+      table: "arg1.TableName|lower"
+    target:
+      idTemplate: "db:dynamodb:{table}"
+      label: "DynamoDB {table}"
+
+  # ================================================================== stripe-go
+  - id: stripe-api
+    description: "stripe-go: paymentintent.New(params), customer.Get(id), sc.PaymentIntents.New(params) -> saas:stripe"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/stripe/stripe-go
+      callPattern:
+        - "New|Get|Update|Del|List|Search|Confirm|Cancel|Capture|Pay|Finalize|VoidInvoice|Retrieve|Create"
+        - "*.New|Get|Update|Del|List|Search|Confirm|Cancel|Capture|Pay|Finalize|VoidInvoice|Retrieve|Create"
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe API"
+
+  # ================================================================== GCP / Google AI (import-level dependencies)
+  # One `uses`/`queries` edge per file that imports the SDK: the target ids carry no resource name
+  # (project/instance/database come from runtime config), so they are static ids.
+
+  - id: gcp-spanner-go
+    description: "Cloud Spanner client import (go)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/spanner"]
+    target:
+      idTemplate: "db:spanner"
+      label: "Cloud Spanner"
+
+  - id: gcp-alloydb-go
+    description: "AlloyDB connector / LangChain AlloyDB import (go)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/alloydbconn", "cloud.google.com/go/alloydb"]
+    target:
+      idTemplate: "db:alloydb"
+      label: "AlloyDB"
+
+  - id: gcp-bigquery-go
+    description: "BigQuery client import (go)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/bigquery"]
+    target:
+      idTemplate: "db:bigquery"
+      label: "BigQuery"
+
+  - id: gcp-bigtable-go
+    description: "Cloud Bigtable client import (go)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/bigtable"]
+    target:
+      idTemplate: "db:bigtable"
+      label: "Cloud Bigtable"
+
+  - id: gcp-secretmanager-go
+    description: "GCP Secret Manager client import (go)"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/secretmanager"]
+    target:
+      idTemplate: "cloud:secretmanager"
+      label: "GCP Secret Manager"
+
+  - id: gcp-profiler-go
+    description: "Cloud Profiler agent import (go)"
+    layer: telemetry
+    nodeKind: telemetry
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/profiler"]
+    target:
+      idTemplate: "telemetry:cloud-profiler"
+      label: "Cloud Profiler"
+
+  - id: gce-metadata-go
+    description: "GCE metadata server client import (go)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/compute/metadata"]
+    target:
+      idTemplate: "cloud:gce-metadata"
+      label: "GCE metadata server"
+
+  - id: gemini-go
+    description: "Legacy Google generative-ai-go SDK import (go); google.golang.org/genai is call-level (genai-api)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["github.com/google/generative-ai-go"]
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  - id: gcp-vertexai-go
+    description: "Vertex AI client import (go)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: import
+      importPrefix: ["cloud.google.com/go/vertexai", "cloud.google.com/go/aiplatform"]
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
+
+  # ================================================================== LLM SDKs
+  - id: anthropic-api
+    description: "anthropic-sdk-go client.Messages.New|NewStreaming|CountTokens (incl. Beta, Batches) -> saas:anthropic"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/anthropics/anthropic-sdk-go
+      callPattern:
+        - "Messages.New|NewStreaming|CountTokens"
+        - "Messages.Batches.New"
+        - "Beta.Messages.New|NewStreaming|CountTokens"
+        - "Completions.New|NewStreaming"
+    target:
+      idTemplate: "saas:anthropic"
+      label: "Anthropic API"
+
+  # openai-go: `openai.NewClient(opts...)` (ctorName NewClient) or a field typed `openai.Client`.
+  # `openai.NewClient(azure.WithEndpoint(...), ...)` gets the synthetic ctorName AzureOpenAI (languages/go.ts).
+  - id: openai-go-api
+    description: "openai-go client.Chat.Completions.New|NewStreaming, Responses.New, Embeddings.New, ... -> saas:openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/openai/openai-go
+      constructor: [NewClient, Client]
+      callPattern: &openaiGoCalls
+        - "Chat.Completions.New|NewStreaming"
+        - "Responses.New|NewStreaming"
+        - "Completions.New|NewStreaming"
+        - "Embeddings.New"
+        - "Images.Generate|Edit|NewVariation"
+        - "Audio.*.New|NewStreaming"
+        - "Moderations.New"
+        - "Batches.New"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: azure-openai-go-api
+    description: "openai-go client built with azure.WithEndpoint(...) -> saas:azure-openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/openai/openai-go
+      constructor: AzureOpenAI
+      callPattern: *openaiGoCalls
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  # sashabaranov/go-openai: `openai.NewClient(key)` / `NewClientWithConfig(cfg)`; a config from
+  # `openai.DefaultAzureConfig(...)` makes the client AzureOpenAI (languages/go.ts).
+  - id: go-openai-api
+    description: "sashabaranov/go-openai client.CreateChatCompletion(Stream), CreateCompletion, CreateEmbeddings, ... -> saas:openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/sashabaranov/go-openai
+      constructor: [NewClient, NewClientWithConfig, Client]
+      callPattern: &goOpenaiCalls "CreateChatCompletion|CreateChatCompletionStream|CreateCompletion|CreateCompletionStream|CreateEmbeddings|CreateImage|CreateEditImage|CreateVariImage|CreateTranscription|CreateTranslation|CreateSpeech|Moderations|CreateBatch"
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: azure-go-openai-api
+    description: "sashabaranov/go-openai client from DefaultAzureConfig -> saas:azure-openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/sashabaranov/go-openai
+      constructor: AzureOpenAI
+      callPattern: *goOpenaiCalls
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  - id: genai-api
+    description: "google.golang.org/genai client.Models.GenerateContent|GenerateContentStream|EmbedContent, Chats.Create, chat.SendMessage -> saas:gemini"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: google.golang.org/genai
+      constructor: [NewClient, Client]
+      callPattern:
+        - "Models.GenerateContent|GenerateContentStream|EmbedContent|GenerateImages|GenerateVideos|CountTokens|ComputeTokens"
+        - "Chats.Create"
+        - "SendMessage|SendMessageStream"
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  - id: aws-bedrock-runtime
+    description: "bedrockruntime client.InvokeModel|InvokeModelWithResponseStream|Converse|ConverseStream -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/bedrockruntime
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "InvokeModel|InvokeModelWithResponseStream|Converse|ConverseStream|ApplyGuardrail"
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # ================================================================== aws-sdk-go-v2: Lambda / Secrets Manager
+  # FunctionName is kept as written (name, partial or full ARN), like the TS rule.
+  - id: aws-lambda-invoke
+    description: "lambda client.Invoke|InvokeWithResponseStream|InvokeAsync(ctx, &lambda.InvokeInput{FunctionName}) -> cloud:lambda:<FunctionName>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/lambda
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "Invoke|InvokeWithResponseStream|InvokeAsync"
+    capture:
+      fn: "arg1.FunctionName"
+    target:
+      idTemplate: "cloud:lambda:{fn}"
+      fallbackIdTemplate: "cloud:lambda"
+      label: "Lambda {fn}"
+
+  - id: aws-secretsmanager-get
+    description: "secretsmanager client.GetSecretValue|DescribeSecret|PutSecretValue|UpdateSecret|RotateSecret(ctx, &XInput{SecretId}) -> cloud:secretsmanager:<id>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/secretsmanager
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "GetSecretValue|DescribeSecret|PutSecretValue|UpdateSecret|RotateSecret"
+    capture:
+      secret: "arg1.SecretId"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  - id: aws-secretsmanager-create
+    description: "secretsmanager client.CreateSecret(ctx, &CreateSecretInput{Name}) -> cloud:secretsmanager:<name>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/secretsmanager
+      constructor: [NewFromConfig, New, Client]
+      callPattern: CreateSecret
+    capture:
+      secret: "arg1.Name"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  # ================================================================== aws-sdk-go-v2: EventBridge / Kinesis / Firehose
+  # EventBridge: the bus name sits in the Entries slice (Entries[i].EventBusName); captures cannot index
+  # slices, so every PutEvents goes to the default bus (inferred), like the TS rule.
+  - id: aws-eventbridge-put-events
+    description: "eventbridge client.PutEvents(ctx, &eventbridge.PutEventsInput{Entries}) -> queue:eventbridge:default"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: inferred
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/eventbridge
+      constructor: [NewFromConfig, New, Client]
+      callPattern: PutEvents
+    target:
+      idTemplate: "queue:eventbridge:default"
+      label: "EventBridge default"
+
+  - id: aws-kinesis-put
+    description: "kinesis client.PutRecord|PutRecords(ctx, &XInput{StreamName | StreamARN}) -> queue:kinesis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/kinesis
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "PutRecord|PutRecords"
+    capture:
+      stream: "arg1.StreamName"
+      streamArn: "arg1.StreamARN|lastSegment"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      fallbackIdTemplate: "queue:kinesis:{streamArn}"
+      label: "Kinesis {stream}"
+
+  - id: aws-firehose-put
+    description: "firehose client.PutRecord|PutRecordBatch(ctx, &XInput{DeliveryStreamName}) -> queue:firehose:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: github.com/aws/aws-sdk-go-v2/service/firehose
+      constructor: [NewFromConfig, New, Client]
+      callPattern: "PutRecord|PutRecordBatch"
+    capture:
+      stream: "arg1.DeliveryStreamName"
+    target:
+      idTemplate: "queue:firehose:{stream}"
+      label: "Firehose {stream}"
+
+  # ================================================================== RabbitMQ (rabbitmq/amqp091-go, streadway/amqp)
+  # conn, _ := amqp.Dial(url); ch, _ := conn.Channel()  (ch inherits the import), or a `*amqp.Channel` field.
+  # Publish(exchange, key, mandatory, immediate, msg); PublishWithContext(ctx, exchange, key, ...).
+  # Named exchange -> queue:rabbitmq:<exchange>; default exchange "" -> queue:rabbitmq:<routing key>.
+  - id: amqp-publish-exchange
+    description: "ch.Publish(\"exchange\", key, ...) -> queue:rabbitmq:<exchange>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: [github.com/rabbitmq/amqp091-go, github.com/streadway/amqp]
+      callPattern: Publish
+      argLiteral: { index: 0, pattern: ".+" }
+    capture:
+      exchange: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{exchange}"
+      label: "RabbitMQ exchange {exchange}"
+
+  - id: amqp-publish-default-exchange
+    description: "ch.Publish(\"\", \"queue\", ...) -> queue:rabbitmq:<routing key>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: [github.com/rabbitmq/amqp091-go, github.com/streadway/amqp]
+      callPattern: Publish
+      argLiteral: { index: 0, pattern: "^$" }
+    capture:
+      queue: "arg1"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  - id: amqp-publish-ctx-exchange
+    description: "ch.PublishWithContext|PublishWithDeferredConfirmWithContext(ctx, \"exchange\", key, ...) -> queue:rabbitmq:<exchange>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: github.com/rabbitmq/amqp091-go
+      callPattern: "PublishWithContext|PublishWithDeferredConfirmWithContext"
+      argLiteral: { index: 1, pattern: ".+" }
+    capture:
+      exchange: "arg1"
+    target:
+      idTemplate: "queue:rabbitmq:{exchange}"
+      label: "RabbitMQ exchange {exchange}"
+
+  - id: amqp-publish-ctx-default-exchange
+    description: "ch.PublishWithContext(ctx, \"\", \"queue\", ...) -> queue:rabbitmq:<routing key>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: github.com/rabbitmq/amqp091-go
+      callPattern: "PublishWithContext|PublishWithDeferredConfirmWithContext"
+      argLiteral: { index: 1, pattern: "^$" }
+    capture:
+      queue: "arg2"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  - id: amqp-consume
+    description: "ch.Consume(\"queue\", consumer, ...) -> queue:rabbitmq:<queue> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: [github.com/rabbitmq/amqp091-go, github.com/streadway/amqp]
+      callPattern: Consume
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  - id: amqp-consume-ctx
+    description: "ch.ConsumeWithContext(ctx, \"queue\", ...) -> queue:rabbitmq:<queue> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: github.com/rabbitmq/amqp091-go
+      callPattern: ConsumeWithContext
+    capture:
+      queue: "arg1"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  # ================================================================== MongoDB (mongo-driver v1 / v2)
+  # `coll := client.Database("shop").Collection("users")` makes coll a resource handle (ctorName
+  # Collection, ctorArg0 "users"; languages/go.ts HANDLE_METHODS), also inline
+  # (`db.Collection("users").Find(...)`) and for struct fields assigned a handle in the same file.
+  # Gap: a `*mongo.Collection` parameter / field never assigned in the file has no name -> no edge.
+  - id: mongo-read
+    description: "mongo coll.Find|FindOne|Aggregate|CountDocuments|Distinct|Watch -> reads db:mongo:<collection>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: go.mongodb.org/mongo-driver
+      constructor: Collection
+      callPattern: "Find|FindOne|Aggregate|CountDocuments|EstimatedDocumentCount|Distinct|Watch"
+    capture:
+      collection: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  - id: mongo-write
+    description: "mongo coll.InsertOne|InsertMany|UpdateOne|UpdateMany|ReplaceOne|DeleteOne|DeleteMany|BulkWrite|FindOneAnd* -> writes db:mongo:<collection>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: go.mongodb.org/mongo-driver
+      constructor: Collection
+      callPattern: "InsertOne|InsertMany|UpdateOne|UpdateMany|UpdateByID|ReplaceOne|DeleteOne|DeleteMany|BulkWrite|FindOneAndUpdate|FindOneAndReplace|FindOneAndDelete|Drop"
+    capture:
+      collection: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{collection}"
+      label: "Mongo {collection}"
+
+  # ================================================================== GCP Pub/Sub (v1 Topic/Subscription, v2 Publisher/Subscriber)
+  # `t := client.Topic("orders")` / `client.Publisher("orders")` are resource handles (languages/go.ts), so
+  # the publish / receive call is matched with the name from the handle. Full resource names
+  # (projects/p/topics/t) are reduced to the last segment.
+  - id: gcp-pubsub-publish
+    description: "pubsub client.Topic|Publisher(\"t\").Publish(ctx, msg) -> publishes queue:pubsub:<t>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: cloud.google.com/go/pubsub
+      constructor: [Topic, Publisher]
+      callPattern: Publish
+    capture:
+      topic: "ctorArg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: gcp-pubsub-receive
+    description: "pubsub client.Subscription|Subscriber(\"s\").Receive(ctx, fn) -> queue:pubsub:<s> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: cloud.google.com/go/pubsub
+      constructor: [Subscription, Subscriber]
+      callPattern: Receive
+    capture:
+      subscription: "ctorArg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub subscription {subscription}"
+
+  # ================================================================== Azure SDK for Go
+  - id: azure-servicebus-sender
+    description: "azservicebus client.NewSender(\"q\", nil) -> publishes queue:servicebus:<q>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus
+      callPattern: "NewSender"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-receiver
+    description: "azservicebus client.NewReceiverForQueue(\"q\") / NewReceiverForSubscription(\"topic\", \"sub\") -> queue:servicebus:<q|topic> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus
+      callPattern: "NewReceiverForQueue|NewReceiverForSubscription"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-blob-container
+    description: "azblob service client.NewContainerClient(\"c\") (also via client.ServiceClient()) -> cloud:azureblob:<c>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/storage/azblob
+      callPattern: "**.NewContainerClient"
+    capture:
+      container: "arg0"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-blob-write
+    description: "azblob client.UploadBuffer|UploadFile|UploadStream|DeleteBlob|CreateContainer|DeleteContainer(ctx, \"c\", ...) -> writes cloud:azureblob:<c>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/storage/azblob
+      constructor: &azblobCtors [NewClient, NewClientFromConnectionString, NewClientWithSharedKeyCredential, NewClientWithNoCredential, Client]
+      callPattern: "UploadBuffer|UploadFile|UploadStream|DeleteBlob|CreateContainer|DeleteContainer"
+    capture:
+      container: "arg1"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-blob-read
+    description: "azblob client.DownloadBuffer|DownloadFile|DownloadStream(ctx, \"c\", ...) -> reads cloud:azureblob:<c>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/storage/azblob
+      constructor: *azblobCtors
+      callPattern: "DownloadBuffer|DownloadFile|DownloadStream"
+    capture:
+      container: "arg1"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-blob-list
+    description: "azblob client.NewListBlobsFlatPager(\"c\", nil) -> reads cloud:azureblob:<c>"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/storage/azblob
+      constructor: *azblobCtors
+      callPattern: "NewListBlobsFlatPager"
+    capture:
+      container: "arg0"
+    target:
+      idTemplate: "cloud:azureblob:{container}"
+      label: "Azure Blob {container}"
+
+  - id: azure-keyvault-secret
+    description: "azsecrets client.GetSecret|SetSecret|DeleteSecret|UpdateSecretProperties(ctx, \"name\", ...) -> cloud:keyvault:<name>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets
+      constructor: [NewClient, Client]
+      callPattern: "GetSecret|SetSecret|DeleteSecret|UpdateSecretProperties"
+    capture:
+      secret: "arg1"
+    target:
+      idTemplate: "cloud:keyvault:{secret}"
+      fallbackIdTemplate: "cloud:keyvault"
+      label: "Key Vault secret {secret}"
+
+  # ================================================================== GORM (gorm.io/gorm, jinzhu/gorm)
+  # db from gorm.Open(...) (ctorName Open) or a `*gorm.DB` field/param (DB); chains such as
+  # db.WithContext(ctx).Model(&User{}).Where(...).Count(&n) inherit it. For a finisher call
+  # (First/Find/Create/...) languages/go.ts sets className (the model struct, or "table") and
+  # classProps.tableName: the chain's Table("x") argument, else the model's `TableName()` literal
+  # (same package), else GORM's default naming (snake_case + plural: OrderItem -> order_items; confidence
+  # inferred, like Ruby conventions; Table/TableName/raw SQL stay exact). The model
+  # comes from Model(&T{}) in the chain (also through a `q := db.Model(&T{})` local), else from the
+  # finisher's destination (`Find(&users)` with `var users []User`, `Create(&User{...})`).
+  # Gaps: models passed through `interface{}` / generics, or locals typed in another function, give no
+  # table (no edge); Raw/Exec chains are SQL and classified by the gorm-raw-* rules instead.
+  - id: gorm-read
+    description: "gorm db.Find|First|Take|Last|Scan|Pluck|Count|Row(s)(...) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: [gorm.io/gorm, github.com/jinzhu/gorm]
+      constructor: [Open, DB]
+      callPattern: "**.First|Find|Take|Last|Scan|Pluck|Count|FirstOrInit|FindInBatches|Row|Rows"
+    capture:
+      table: "classProp:tableName|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: gorm-write
+    description: "gorm db.Create|Save|Update(s)|UpdateColumn(s)|Delete|FirstOrCreate(...) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [gorm.io/gorm, github.com/jinzhu/gorm]
+      constructor: [Open, DB]
+      callPattern: "**.Create|CreateInBatches|Save|Update|Updates|UpdateColumn|UpdateColumns|Delete|FirstOrCreate"
+    capture:
+      table: "classProp:tableName|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: gorm-raw-read
+    description: "gorm db.Raw(\"SELECT ... FROM t\") -> reads db:sql:<t>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: [gorm.io/gorm, github.com/jinzhu/gorm]
+      constructor: [Open, DB]
+      callPattern: "**.Raw"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: gorm-raw-write
+    description: "gorm db.Exec|Raw(\"INSERT|UPDATE|DELETE ...\") -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [gorm.io/gorm, github.com/jinzhu/gorm]
+      constructor: [Open, DB]
+      callPattern: "**.Exec|Raw"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"

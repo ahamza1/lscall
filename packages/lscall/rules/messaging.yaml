@@ -1,0 +1,338 @@
+# Built-in rule pack: Messaging brokers (RabbitMQ, BullMQ, SQS, SNS, GCP Pub/Sub, Azure Service Bus).
+#
+# Canonical ids (src/core/canonical.ts): queue:<system>:<name>, layer messaging. Queue names keep their
+# case (queueId does not lower-case).
+# Direction: producers are `outgoing` (service --publishes--> queue); consumers are `incoming`
+# (queue --consumes--> service), matching the Phase 1 Kafka convention.
+#
+# KafkaJS is NOT in this pack: it stays in the hardcoded Phase 1 extractor (src/extractors/ts-kafka.ts),
+# which emits kafka:<topic> ids. Adding kafka rules here would double-count.
+#
+# Known grammar gaps:
+# - amqplib `publish(exchange, routingKey)` is keyed by the exchange; the routing key / bound queue is
+#   not modelled, so exchange and queue names share the queue:rabbitmq: namespace.
+# - Pub/Sub: the topic name is on the inner `pubsub.topic("x")` call, so any topic() access counts as
+#   publishing; subscriptions are keyed by subscription name (not resolved to their topic).
+pack: messaging
+version: "1.0.0"
+description: amqplib, BullMQ, AWS SQS/SNS/EventBridge/Kinesis/Firehose, GCP Pub/Sub, Azure Service Bus (KafkaJS is handled by the Phase 1 extractor).
+rules:
+  # ================================================================== RabbitMQ (amqplib)
+  # const conn = await amqp.connect(url); const ch = await conn.createChannel();  (ch inherits amqplib)
+  - id: amqp-send-to-queue
+    description: "channel.sendToQueue(\"q\", buf) -> queue:rabbitmq:<q>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: amqplib
+      callPattern: "**.sendToQueue"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  - id: amqp-publish-exchange
+    description: "channel.publish(\"exchange\", routingKey, buf) -> queue:rabbitmq:<exchange>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: amqplib
+      callPattern: "**.publish"
+      argLiteral: { index: 0, pattern: ".+" }   # skip the default exchange ""
+    capture:
+      exchange: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{exchange}"
+      label: "RabbitMQ exchange {exchange}"
+
+  - id: amqp-consume
+    description: "channel.consume(\"q\", handler) -> queue:rabbitmq:<q> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: amqplib
+      callPattern: "**.consume"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:rabbitmq:{queue}"
+      label: "RabbitMQ {queue}"
+
+  # ================================================================== BullMQ
+  # Producer side. Constructing a Queue is (almost always) done to enqueue; the edge is `inferred` from
+  # construction alone and becomes `exact` when queue.add(...) is also seen (edges merge on id).
+  - id: bullmq-queue-new
+    description: "new Queue(\"emails\", opts) -> service publishes queue:bullmq:emails"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: inferred
+    match:
+      on: new
+      importPrefix: bullmq
+      constructor: Queue
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:bullmq:{queue}"
+      label: "BullMQ {queue}"
+
+  - id: bullmq-queue-add
+    description: "queue.add(name, data) / addBulk([...]) on a `new Queue(\"emails\")` binding -> publishes queue:bullmq:emails"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: bullmq
+      constructor: Queue
+      callPattern: "add|addBulk"
+    capture:
+      queue: "ctorArg0"
+    target:
+      idTemplate: "queue:bullmq:{queue}"
+      label: "BullMQ {queue}"
+
+  - id: bullmq-flow-add
+    description: "flowProducer.add({ queueName: \"emails\", ... }) -> publishes queue:bullmq:emails"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: bullmq
+      constructor: FlowProducer
+      callPattern: "add"
+    capture:
+      queue: "arg0.queueName"
+    target:
+      idTemplate: "queue:bullmq:{queue}"
+      label: "BullMQ {queue}"
+
+  # Consumer side.
+  - id: bullmq-worker-new
+    description: "new Worker(\"emails\", processor) -> queue:bullmq:emails consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      on: new
+      importPrefix: bullmq
+      constructor: Worker
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:bullmq:{queue}"
+      label: "BullMQ {queue}"
+
+  # ================================================================== AWS SQS (SDK v3)
+  # QueueUrl https://sqs.us-east-1.amazonaws.com/123456789012/orders -> lastSegment -> "orders"
+  - id: aws-sqs-send
+    description: "SQSClient.send(new SendMessageCommand|SendMessageBatchCommand({ QueueUrl })) -> queue:sqs:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-sqs"
+      constructor: SQSClient
+      callPattern: send
+      argNew: { index: 0, name: [SendMessageCommand, SendMessageBatchCommand] }
+    capture:
+      queue: "arg0.QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  - id: aws-sqs-receive
+    description: "SQSClient.send(new ReceiveMessageCommand({ QueueUrl })) -> queue:sqs:<name> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "@aws-sdk/client-sqs"
+      constructor: SQSClient
+      callPattern: send
+      argNew: { index: 0, name: ReceiveMessageCommand }
+    capture:
+      queue: "arg0.QueueUrl|lastSegment"
+    target:
+      idTemplate: "queue:sqs:{queue}"
+      label: "SQS {queue}"
+
+  # ================================================================== AWS SNS (SDK v3)
+  # TopicArn arn:aws:sns:us-east-1:123456789012:order-events -> lastSegment -> "order-events"
+  - id: aws-sns-publish
+    description: "SNSClient.send(new PublishCommand|PublishBatchCommand({ TopicArn })) -> queue:sns:<topic>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-sns"
+      constructor: SNSClient
+      callPattern: send
+      argNew: { index: 0, name: [PublishCommand, PublishBatchCommand] }
+    capture:
+      topic: "arg0.TopicArn|lastSegment"
+    target:
+      idTemplate: "queue:sns:{topic}"
+      label: "SNS {topic}"
+
+  # ================================================================== AWS EventBridge / Kinesis / Firehose (producers)
+  # EventBridge: the bus is read from the FIRST entry (`arg0.Entries.0.EventBusName`, name or ARN ->
+  # last segment). No EventBusName -> queue:eventbridge:default (what AWS uses). Entries that are not an
+  # array literal (e.g. `events.map(...)`) -> queue:eventbridge:<dynamic> + unresolved entry.
+  # Gap: only the first entry's bus is modelled.
+  - id: aws-eventbridge-put-events
+    description: "EventBridgeClient.send(new PutEventsCommand({ Entries: [{ EventBusName }] })) -> queue:eventbridge:<bus>|default"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-eventbridge"
+      constructor: EventBridgeClient
+      callPattern: send
+      argNew: { index: 0, name: PutEventsCommand }
+    capture:
+      bus: "arg0.Entries.0.EventBusName|lastSegment"
+    target:
+      idTemplate: "queue:eventbridge:{bus}"
+      fallbackIdTemplate: "queue:eventbridge:default"
+      label: "EventBridge {bus}"
+
+  - id: aws-eventbridge-put-events-aggregated
+    description: "Aggregated EventBridge client: eb.putEvents({ Entries: [{ EventBusName }] }) -> queue:eventbridge:<bus>|default"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-eventbridge"
+      constructor: EventBridge
+      callPattern: putEvents
+    capture:
+      bus: "arg0.Entries.0.EventBusName|lastSegment"
+    target:
+      idTemplate: "queue:eventbridge:{bus}"
+      fallbackIdTemplate: "queue:eventbridge:default"
+      label: "EventBridge {bus}"
+
+  # Kinesis: StreamName, or the stream name taken from StreamARN (arn:aws:kinesis:<r>:<acct>:stream/<name>).
+  # Consumers (GetRecords) are keyed by a shard iterator, not a stream name -> not modelled.
+  - id: aws-kinesis-put
+    description: "KinesisClient.send(new PutRecordCommand|PutRecordsCommand({ StreamName | StreamARN })) -> queue:kinesis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-kinesis"
+      constructor: KinesisClient
+      callPattern: send
+      argNew: { index: 0, name: [PutRecordCommand, PutRecordsCommand] }
+    capture:
+      stream: "arg0.StreamName"
+      streamArn: "arg0.StreamARN|lastSegment"
+    target:
+      idTemplate: "queue:kinesis:{stream}"
+      fallbackIdTemplate: "queue:kinesis:{streamArn}"
+      label: "Kinesis {stream}"
+
+  - id: aws-firehose-put
+    description: "FirehoseClient.send(new PutRecordCommand|PutRecordBatchCommand({ DeliveryStreamName })) -> queue:firehose:<name>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@aws-sdk/client-firehose"
+      constructor: FirehoseClient
+      callPattern: send
+      argNew: { index: 0, name: [PutRecordCommand, PutRecordBatchCommand] }
+    capture:
+      stream: "arg0.DeliveryStreamName"
+    target:
+      idTemplate: "queue:firehose:{stream}"
+      label: "Firehose {stream}"
+
+  # ================================================================== GCP Pub/Sub
+  - id: gcp-pubsub-topic
+    description: "pubsub.topic(\"orders\").publishMessage(...) -> publishes queue:pubsub:orders"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: inferred
+    match:
+      importPrefix: "@google-cloud/pubsub"
+      constructor: PubSub
+      callPattern: "topic"
+    capture:
+      topic: "arg0"
+    target:
+      idTemplate: "queue:pubsub:{topic}"
+      label: "Pub/Sub {topic}"
+
+  - id: gcp-pubsub-subscription
+    description: "pubsub.subscription(\"orders-sub\").on(\"message\", ...) -> queue:pubsub:orders-sub consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: inferred
+    direction: incoming
+    match:
+      importPrefix: "@google-cloud/pubsub"
+      constructor: PubSub
+      callPattern: "subscription"
+    capture:
+      subscription: "arg0"
+    target:
+      idTemplate: "queue:pubsub:{subscription}"
+      label: "Pub/Sub subscription {subscription}"
+
+  # ================================================================== Azure Service Bus
+  - id: azure-servicebus-sender
+    description: "sbClient.createSender(\"orders\") -> publishes queue:servicebus:orders"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@azure/service-bus"
+      constructor: ServiceBusClient
+      callPattern: "createSender"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"
+
+  - id: azure-servicebus-receiver
+    description: "sbClient.createReceiver(\"orders\") / subscribe -> queue:servicebus:orders consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "@azure/service-bus"
+      constructor: ServiceBusClient
+      callPattern: "createReceiver|createSessionReceiver|acceptSession"
+    capture:
+      queue: "arg0"
+    target:
+      idTemplate: "queue:servicebus:{queue}"
+      label: "Service Bus {queue}"

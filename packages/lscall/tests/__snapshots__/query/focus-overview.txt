@@ -1,0 +1,27 @@
+14 nodes (hidden layers: telemetry)
+
+Apps:
+  dotnet-ledger  [service:dotnet-ledger]  exact  1 in · 2 out · http 2, db 1
+  go-billing  [service:go-billing]  exact  3 in · 2 out · http 2, grpc 1, db 1 · 2 warnings
+  java-notify  [service:java-notify]  exact  3 in · 3 out · http 1, db 1 · 1 warning
+  py-orders  [service:py-orders]  exact  3 in · 6 out · http 2, db 1 · 4 warnings
+  ts-web  [service:ts-web]  exact  0 in · 1 out · 1 warning
+
+Data:
+  SQL ledger_entries  [db:sql:ledger_entries]  exact  1 in · 0 out
+  SQL notifications  [db:sql:notifications]  exact  1 in · 0 out
+  SQL orders  [db:sql:orders]  exact  1 in · 0 out
+  SQL payments  [db:sql:payments]  exact  1 in · 0 out
+
+Messaging:
+  orders.created  [kafka:orders.created]  exact  1 in · 2 out
+  payments.settled  [kafka:payments.settled]  exact  1 in · 2 out · 1 warning
+  send_receipt  [queue:celery:send_receipt]  exact  1 in · 1 out · 1 warning
+
+SaaS:
+  Stripe API  [saas:stripe]  exact  1 in · 0 out
+
+Cloud:
+  S3 order-receipts  [cloud:s3:order-receipts]  exact  1 in · 0 out
+
+Try: lscall focus py-orders
