@@ -1,0 +1,19 @@
+{
+  "name": "lscall",
+  "description": "Cross-boundary call graph analysis with lscall.",
+  "owner": { "name": "ahamza1" },
+  "plugins": [
+    {
+      "name": "lscall",
+      "description": "Map cross-service calls (HTTP, gRPC, GraphQL, queues, databases, SaaS and cloud clients) with the lscall CLI.",
+      "version": "0.1.0",
+      "source": "./",
+      "skills": ["./skills/lscall"],
+      "author": { "name": "ahamza1" },
+      "homepage": "https://github.com/ahamza1/lscall",
+      "repository": "https://github.com/ahamza1/lscall",
+      "license": "MIT",
+      "keywords": ["call-graph", "static-analysis", "microservices", "dependencies", "architecture"]
+    }
+  ]
+}
