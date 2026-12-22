@@ -74,7 +74,6 @@ import type { LangBindingFact, LangCallFact, LangFileFacts, ProducerFact, RouteF
 const WRAPPERS = new Set(["Arc", "Rc", "Box", "Option", "Mutex", "RwLock", "RefCell", "Cell", "Data", "State", "Extension", "Json"]);
 /** Types trusted to come from `use <crate>::..::*` (a glob import does not say what it brings in). */
 const GLOB_TYPES: Record<string, RegExp> = {
-  slack_morphism: /^Slack(?:Client|ClientSession|HyperClient)$/,
   lapin: /^(?:Connection|Channel)$/,
   rdkafka: /^(?:Future|Base)Record$|^(?:Future|Base|Threaded)Producer$|^(?:Stream|Base)Consumer$/,
 };

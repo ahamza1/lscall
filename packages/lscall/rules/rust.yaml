@@ -17,7 +17,7 @@
 # db:mongo:<collection> (lower-cased), cloud:s3:<bucket>, queue:sqs:<queue>, queue:sns:<topic>,
 # db:dynamodb:<table>, cloud:lambda:<fn>, queue:kinesis:<stream>, queue:firehose:<stream>, saas:openai,
 # db:sql:proc:<procedure>, db:elastic:<name>, cloud:secretsmanager:<id>,
-# saas:bedrock|stripe|slack|github. EventBridge, Kafka and RabbitMQ come from the extractor.
+# saas:bedrock|stripe. EventBridge, Kafka and RabbitMQ come from the extractor.
 #
 # Constructors `Read` / `Write` (on: new) are synthetic creations of src/extractors/languages/rust-sdk.ts.
 # In argLiteral patterns \u0000 stands for an unresolved part, so `^\s*\u0000` is SQL that is not known.
@@ -29,7 +29,7 @@
 # - async-openai with `AzureConfig` is reported as saas:openai (the config type is not visible to rules).
 pack: rust
 version: "1.0.0"
-description: Rust sqlx, redis-rs, mongodb, aws-sdk-rust (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager, Bedrock), tiberius, odbc-api, diesel, sea-orm, elasticsearch, async-openai, async-stripe, slack-morphism, octocrab.
+description: Rust sqlx, redis-rs, mongodb, aws-sdk-rust (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager, Bedrock), tiberius, odbc-api, diesel, sea-orm, elasticsearch, async-openai, async-stripe.
 languages: [rs]
 rules:
   # ================================================================== sqlx
@@ -868,48 +868,3 @@ rules:
     target:
       idTemplate: "saas:stripe"
       label: "Stripe API"
-
-  - id: slack-morphism
-    description: "slack-morphism session.chat_post_message(&req) -> saas:slack"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: slack_morphism
-      constructor: [SlackClient, SlackHyperClient, SlackClientSession]
-      callPattern: "*"
-      notCallPattern: "open_session|clone"
-    target:
-      idTemplate: "saas:slack"
-      label: "Slack API"
-
-  - id: octocrab
-    description: "octocrab crab.issues(\"o\", \"r\").create(..).send() -> saas:github"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: octocrab
-      constructor: [Octocrab, instance]
-      callPattern: "*.**"
-      notCallPattern: "clone|installation|installation_builder|user_access_token|build_request"
-      outermost: true
-    target:
-      idTemplate: "saas:github"
-      label: "GitHub API"
-
-  - id: octocrab-instance
-    description: "octocrab::instance().pulls(..).list().send() -> saas:github"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: octocrab
-      callPattern: "instance.*.**"
-      outermost: true
-    target:
-      idTemplate: "saas:github"
-      label: "GitHub API"

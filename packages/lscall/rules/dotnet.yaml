@@ -30,7 +30,7 @@
 #   not on the `using Dapper;` import.
 pack: dotnet
 version: "1.0.0"
-description: AWS SDK for .NET (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Azure Blob / Service Bus / Key Vault / OpenAI, GCP Pub/Sub, OpenAI, Anthropic, RabbitMQ.Client, MongoDB.Driver, Stripe.net, StackExchange.Redis (incl. pub/sub + streams), Dapper / ADO.NET (incl. DB2, Oracle, stored procedures), EF Core, Elasticsearch / NEST, Twilio, SendGrid, SlackNet, Octokit, Azure.Identity.
+description: AWS SDK for .NET (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Azure Blob / Service Bus / Key Vault / OpenAI, GCP Pub/Sub, OpenAI, Anthropic, RabbitMQ.Client, MongoDB.Driver, Stripe.net, StackExchange.Redis (incl. pub/sub + streams), Dapper / ADO.NET (incl. DB2, Oracle, stored procedures), EF Core, Elasticsearch / NEST, Twilio, SendGrid.
 languages: [cs]
 rules:
   # ================================================================== AWS S3
@@ -1230,47 +1230,3 @@ rules:
     target:
       idTemplate: "saas:sendgrid"
       label: "SendGrid Mail"
-
-  - id: slack-api
-    description: "SlackNet api.Chat.PostMessage(..) -> saas:slack"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: SlackNet
-      constructor: [ISlackApiClient, SlackApiClient]
-      callPattern: ["*.*", "WithAccessToken.*.*"]
-      notCallPattern: "WithAccessToken.*"
-    target:
-      idTemplate: "saas:slack"
-      label: "Slack API"
-
-  - id: github-api
-    description: "Octokit client.Issue.Create(..), client.Repository.Content.GetAllContents(..) -> saas:github"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: Octokit
-      constructor: [GitHubClient, IGitHubClient]
-      callPattern: "*.*.**"
-      notCallPattern: "Connection.**"
-    target:
-      idTemplate: "saas:github"
-      label: "GitHub API"
-
-  - id: entra-credential
-    description: "new DefaultAzureCredential() | ManagedIdentityCredential | ClientSecretCredential(..) -> saas:entra"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: Azure.Identity
-      constructor: [DefaultAzureCredential, ManagedIdentityCredential, ClientSecretCredential, ClientCertificateCredential, WorkloadIdentityCredential, InteractiveBrowserCredential, OnBehalfOfCredential]
-    target:
-      idTemplate: "saas:entra"
-      label: "Microsoft Entra ID"

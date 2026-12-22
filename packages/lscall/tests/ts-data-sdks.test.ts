@@ -64,8 +64,7 @@ pool.open(cn, (err, db) => db.query("select * from t_pool"));`),
 import mysql from "mysql2/promise";
 import { Sequelize } from "sequelize";
 import knex from "knex";
-import { connect } from "@planetscale/database";
-const pg = new Pool(), my = mysql.createPool({}), sq = new Sequelize("x"), kx = knex({}), ps = connect({});
+const pg = new Pool(), my = mysql.createPool({}), sq = new Sequelize("x"), kx = knex({});
 const TABLE = "t_const";
 export async function f(name: string) {
   await pg.query("CALL p_pg('rows from staging')");
@@ -73,8 +72,6 @@ export async function f(name: string) {
   await my.execute("{CALL p_my(?)}", [1]);
   await sq.query("EXEC p_sq @a = 1");
   await kx.raw("call p_kx(?)", [1]);
-  await ps.execute("SELECT * FROM t_ps");
-  await ps.transaction((tx) => tx.execute("UPDATE t_ps_tx SET a = 1"));
   await pg.query(\`SELECT * FROM \${TABLE}\`);
   await pg.query(\`CALL \${name}()\`);
 }`);
@@ -86,8 +83,6 @@ export async function f(name: string) {
       "queries db:sql:proc:p_sq",
       "queries db:sql:t_cfg",
       "queries db:sql:t_const ~",
-      "queries db:sql:t_ps",
-      "queries db:sql:t_ps_tx",
     ]);
     expect(g.nodesById["db:sql:proc:p_pg"]).toMatchObject({ kind: "datastore", layer: "data" });
   });
@@ -106,13 +101,12 @@ pool.query("CALL p()");`),
 });
 
 describe("Redis-compatible clients", () => {
-  it("iovalkey, valkey-glide and Upstash", async () => {
+  it("iovalkey and Upstash", async () => {
     expect(
       await tsEdges({
         "src/a.ts": `import Valkey from "iovalkey";\nconst v = new Valkey();\nv.set("k", 1);\nv.publish("ch-a", "m");`,
-        "src/b.ts": `import { GlideClient } from "@valkey/valkey-glide";\nconst c = await GlideClient.createClient({ addresses: [] });\nawait c.get("k");\nawait c.publish("msg", "ch-b");`,
         "src/c.ts": `import { Redis } from "@upstash/redis";\nconst r = Redis.fromEnv();\nexport const f = () => r.xadd("stream-c", "*", { a: 1 });`,
       }),
-    ).toEqual(["publishes queue:redis:ch-a", "publishes queue:redis:ch-b", "publishes queue:redis:stream-c", "queries db:redis"]);
+    ).toEqual(["publishes queue:redis:ch-a", "publishes queue:redis:stream-c", "queries db:redis"]);
   });
 });

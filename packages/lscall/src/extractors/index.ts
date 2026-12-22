@@ -12,9 +12,6 @@ import { tsNestExtractor } from "./ts-nest.js";
 import { tsNextjsExtractor } from "./ts-nextjs.js";
 import { polyglotExtractor } from "./languages/index.js";
 import { rulesExtractor } from "./rules.js";
-import { iacServerlessExtractor } from "./iac-serverless.js";
-import { iacCloudformationExtractor } from "./iac-cloudformation.js";
-import { iacIngressExtractor } from "./iac-ingress.js";
 
 /**
  * Registered extractors, in deterministic order: contract/schema extractors first so spec-declared
@@ -35,9 +32,6 @@ export const extractors: Extractor[] = [
   tsAiExtractor,
   polyglotExtractor,
   rulesExtractor,
-  iacServerlessExtractor,
-  iacCloudformationExtractor,
-  iacIngressExtractor,
 ];
 
 /** Extractors that only examine TypeScript/JavaScript; skipped when `scan --lang` excludes `ts`. */

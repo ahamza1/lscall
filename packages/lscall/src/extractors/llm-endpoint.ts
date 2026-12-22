@@ -11,7 +11,7 @@ import type { ExtractContext } from "./types.js";
  */
 
 /** Provider behind `base`; `own` is the vendor of the SDK. */
-export function providerAt(ctx: ExtractContext, own: Name, base: Node, required = false): Name {
+function providerAt(ctx: ExtractContext, own: Name, base: Node, required = false): Name {
   if (base.getText() === "undefined") return own;
   const r = getOrigins(ctx).text(base);
   const host = hostOf(r.text);
@@ -30,20 +30,18 @@ interface Client {
   options: string[];
   /** The URL is a mandatory setting of the client, so an unknown one says nothing. */
   required?: boolean;
-  /** Request methods, as in rules/saas.yaml; without it, creating the client counts. */
-  calls?: RegExp;
+  /** Request methods, as in rules/saas.yaml. */
+  calls: RegExp;
 }
 const OPENAI_CALLS = /^(?:(?:beta\.)?chat\.completions\.(?:create|stream|parse)|responses\.(?:create|stream|parse)|(?:embeddings|audio\.\w+|moderations|files|batches)\.create|images\.(?:generate|edit|createVariation))$/;
 const CLIENTS: Client[] = [
   { module: /^openai(?:\/|$)/, ctor: /^AzureOpenAI$/, vendor: "azure-openai", options: ["endpoint", "baseURL"], required: true, calls: OPENAI_CALLS },
   { module: /^openai(?:\/|$)/, vendor: "openai", options: ["baseURL"], calls: OPENAI_CALLS },
   { module: /^@anthropic-ai\/sdk(?:\/|$)/, vendor: "anthropic", options: ["baseURL"], calls: /^(?:(?:beta\.)?messages\.(?:create|stream|countTokens)|messages\.batches\.create|completions\.create)$/ },
-  { module: /^(?:@langchain\/(?:openai|community)|langchain)(?:\/|$)/, ctor: /^(?:ChatOpenAI|OpenAI|OpenAIEmbeddings|OpenAIChat)$/, vendor: "openai", options: ["configuration.baseURL"] },
-  { module: /^(?:@langchain\/(?:anthropic|community)|langchain)(?:\/|$)/, ctor: /^ChatAnthropic(?:Messages)?$/, vendor: "anthropic", options: ["anthropicApiUrl", "clientOptions.baseURL"] },
 ];
 
 /** Provider and request methods of a client whose base URL makes it other than exactly its SDK's vendor. */
-export function customEndpoint(ctx: ExtractContext, module: string, ctorName: string | undefined, args: Node[]): { provider: Name; calls?: RegExp } | undefined {
+export function customEndpoint(ctx: ExtractContext, module: string, ctorName: string | undefined, args: Node[]): { provider: Name; calls: RegExp } | undefined {
   const c = CLIENTS.find((x) => x.module.test(module) && (!x.ctor || x.ctor.test(ctorName ?? "")));
   if (!c || !args[0]) return undefined;
   for (const path of c.options) {

@@ -85,7 +85,7 @@ lscall merge orders.json billing.json web.json --out .lscall/federated.json --re
 | Category | Coverage |
 |---|---|
 | Languages | TypeScript/JavaScript, Python, Go, Java, Rust |
-| Contracts and infrastructure | OpenAPI, protobuf, AsyncAPI, GraphQL, Prisma, Terraform, Kubernetes Ingress, Serverless Framework, AWS SAM and CloudFormation |
+| Contracts and infrastructure | OpenAPI, protobuf, AsyncAPI, GraphQL, Prisma, Terraform |
 | Protocols | HTTP, gRPC, GraphQL |
 | Messaging | Kafka, RabbitMQ, JMS and ActiveMQ, Redis, BullMQ |
 | Databases | SQL (including SQL Server, DB2 and stored procedures), MongoDB, Redis, Elasticsearch |

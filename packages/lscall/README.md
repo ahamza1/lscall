@@ -200,9 +200,9 @@ SDK support is declared in YAML rule packs. Built-in packs live in [`rules/`](ru
 | Ruby | tree-sitter | Rails, Sinatra, Net::HTTP, Faraday, ActiveRecord, Sidekiq, Karafka |
 | Rust | tree-sitter | axum, actix-web, Rocket, reqwest, tonic, rdkafka, sqlx |
 
-The built-in rule packs also cover AI providers (OpenAI, Anthropic, Gemini, AWS Bedrock), SaaS SDKs (Stripe, Twilio, SendGrid, Auth0, Entra, Slack, GitHub), AWS, GCP and Azure services, and common ORMs, databases, caches and brokers (Prisma, TypeORM, MongoDB, Redis, RabbitMQ and others). Run `lscall rules list` for the complete list.
+The built-in rule packs also cover AI providers (OpenAI, Anthropic, Gemini, AWS Bedrock), SaaS SDKs (Stripe, Twilio, SendGrid, Auth0), AWS, GCP and Azure services, and common ORMs, databases, caches and brokers (Prisma, TypeORM, MongoDB, Redis, RabbitMQ and others). Run `lscall rules list` for the complete list.
 
-Contract files are also read: OpenAPI 3.x and Swagger 2.0, `.proto`, GraphQL SDL, AsyncAPI v2 and v3, Prisma schemas and SQL migrations, and so are deployment files: Terraform, Kubernetes manifests and Ingress, Serverless Framework, AWS SAM and CloudFormation.
+Contract files are also read: OpenAPI 3.x and Swagger 2.0, `.proto`, GraphQL SDL, AsyncAPI v2 and v3, Prisma schemas, SQL migrations and Terraform resources.
 
 ### What a scan skips
 

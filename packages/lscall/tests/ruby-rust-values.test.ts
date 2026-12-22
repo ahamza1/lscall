@@ -184,10 +184,8 @@ describe.skipIf(!hasRuby)("Ruby: semantics confirmed in the package sources", ()
   });
 });
 
-describe("Rust: octocrab and async-stripe", () => {
-  it("raw requests are calls, scoping a client is not", async () => {
-    expect(out(await scan("rs", src("async fn a(crab: octocrab::Octocrab) { crab.graphql(&q).await; }")))).toEqual(["http_call saas:github"]);
-    expect(out(await scan("rs", src("async fn a(crab: octocrab::Octocrab) { let c = crab.installation(id); let d = crab.user_access_token(t); }")))).toEqual([]);
+describe("Rust: async-stripe", () => {
+  it("a paginated list is a call", async () => {
     expect(out(await scan("rs", src("async fn a(c: &stripe::Client) { let s = stripe_core::customer::ListCustomer::new().paginate().stream(c); }")))).toEqual(["http_call saas:stripe"]);
   });
 });

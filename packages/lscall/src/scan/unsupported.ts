@@ -60,6 +60,13 @@ export const KNOWN: Partial<Record<LanguageId, Record<string, string[]>>> = {
     Resend: ["resend"],
     LaunchDarkly: ["@launchdarkly/node-server-sdk", "launchdarkly-node-server-sdk"],
     PostHog: ["posthog-node", "posthog-js"],
+    Slack: ["@slack/web-api", "@slack/bolt", "@slack/webhook"],
+    GitHub: ["octokit", "@octokit/rest", "@octokit/core", "@octokit/action", "@octokit/app", "@actions/github"],
+    "Microsoft Entra ID": ["@azure/msal-node", "@azure/msal-browser"],
+    "Vercel AI SDK": ["ai", "@ai-sdk"],
+    LangChain: ["langchain", "@langchain/openai", "@langchain/azure-openai", "@langchain/anthropic", "@langchain/google-genai", "@langchain/google-vertexai", "@langchain/google-vertexai-web", "@langchain/aws", "@langchain/community"],
+    PlanetScale: ["@planetscale/database"],
+    "Valkey GLIDE": ["@valkey/valkey-glide"],
   },
   py: {
     Cassandra: ["cassandra"],
@@ -99,6 +106,11 @@ export const KNOWN: Partial<Record<LanguageId, Record<string, string[]>>> = {
     Resend: ["resend"],
     LaunchDarkly: ["ldclient"],
     PostHog: ["posthog"],
+    Slack: ["slack_sdk", "slack_bolt"],
+    GitHub: ["github"],
+    "Microsoft Entra ID": ["msal"],
+    LiteLLM: ["litellm", "langchain_litellm"],
+    LangChain: ["langchain_openai", "langchain_anthropic", "langchain_aws", "langchain.chat_models", "langchain.llms", "langchain.embeddings", "langchain_community.chat_models", "langchain_community.llms", "langchain_community.embeddings"],
   },
   go: {
     Cassandra: ["github.com/gocql/gocql", "github.com/apache/cassandra-gocql-driver"],
@@ -124,6 +136,8 @@ export const KNOWN: Partial<Record<LanguageId, Record<string, string[]>>> = {
     PostHog: ["github.com/posthog/posthog-go"],
     ClickHouse: ["github.com/ClickHouse/clickhouse-go"],
     Snowflake: ["github.com/snowflakedb/gosnowflake"],
+    Slack: ["github.com/slack-go/slack"],
+    GitHub: ["github.com/google/go-github", "github.com/shurcooL/githubv4"],
   },
   java: {},
   kotlin: {},
@@ -147,6 +161,8 @@ export const KNOWN: Partial<Record<LanguageId, Record<string, string[]>>> = {
     Weaviate: ["Weaviate.Client"],
     LaunchDarkly: ["LaunchDarkly.Sdk.Server"],
     PostHog: ["PostHog"],
+    Slack: ["SlackNet"],
+    GitHub: ["Octokit"],
   },
   rb: {
     Cassandra: ["cassandra"],
@@ -163,6 +179,8 @@ export const KNOWN: Partial<Record<LanguageId, Record<string, string[]>>> = {
     Resend: ["resend"],
     LaunchDarkly: ["ldclient-rb"],
     PostHog: ["posthog"],
+    Slack: ["slack-ruby-client", "slack-notifier"],
+    GitHub: ["octokit"],
   },
   rs: {
     Cassandra: ["scylla", "cdrs_tokio"],
@@ -173,6 +191,8 @@ export const KNOWN: Partial<Record<LanguageId, Record<string, string[]>>> = {
     ClickHouse: ["clickhouse"],
     Qdrant: ["qdrant_client"],
     Temporal: ["temporalio_sdk", "temporalio_client"],
+    Slack: ["slack_morphism"],
+    GitHub: ["octocrab"],
   },
 };
 const JVM: Record<string, string[]> = {

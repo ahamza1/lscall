@@ -75,10 +75,9 @@ describe("SQL text", () => {
     expect(out(g)).toEqual(["queries db:sql:inj", "queries db:sql:inj2"]);
   });
 
-  it("execute_values / execute_batch and pandas.read_sql*", async () => {
+  it("execute_values / execute_batch", async () => {
     const g = await scan(
       src(
-        "import pandas as pd",
         "from psycopg2 import extras",
         "from psycopg2.extras import execute_values",
         "from sqlalchemy import select, Table, MetaData",
@@ -86,16 +85,9 @@ describe("SQL text", () => {
         "def g(cur, e, q):",
         "    execute_values(cur, 'INSERT INTO ev VALUES %s', [])",
         "    extras.execute_batch(cur, sql='UPDATE eb SET a = 1', argslist=[])",
-        "    pd.read_sql('SELECT * FROM pdq', e)",
-        "    pd.read_sql_query(sql='SELECT * FROM pdk', con=e)",
-        "    pd.read_sql('pdt', e)",
-        "    pd.read_sql_table('pdt2', e)",
-        "    pd.read_sql(select(t), e)",
-        "    pd.read_csv('SELECT * FROM no')",
       ),
     );
-    expect(out(g).filter((e) => !e.includes("core"))).toEqual(["queries db:sql:eb", "queries db:sql:ev", "reads_from db:sql:pdk", "reads_from db:sql:pdq", "reads_from db:sql:pdt", "reads_from db:sql:pdt2"]);
-    expect(out(await scan(src("import pandas as pd", "def f(q, e): pd.read_sql(q, e)")))).toEqual(["reads_from db:sql:<dynamic> ?"]);
+    expect(out(g).filter((e) => !e.includes("core"))).toEqual(["queries db:sql:eb", "queries db:sql:ev"]);
   });
 
   it("a peewee model is not a Django model", async () => {
@@ -106,23 +98,12 @@ describe("SQL text", () => {
   });
 });
 
-describe("LiteLLM and LangChain with a base URL (SDK clients: llm-endpoint-parity.test.ts)", () => {
-  it("a known host wins, else the vendor of the class or model prefix is inferred", async () => {
-    const one = async (...l: string[]) => out(await scan(src("import litellm", "import openai", "from litellm import Router", "from langchain_openai import ChatOpenAI, OpenAIEmbeddings, AzureChatOpenAI", "from langchain_anthropic import ChatAnthropic", "from langchain.chat_models import init_chat_model", ...l)));
-    const LOCAL = ["http_call saas:openai ~"];
-    expect(await one('OpenAIEmbeddings(openai_api_base="http://llm:80/v1")')).toEqual(LOCAL);
-    expect(await one("ChatOpenAI(base_url=None)")).toEqual(["http_call saas:openai"]);
-    expect(await one('AzureChatOpenAI(azure_endpoint="http://gw/x")')).toEqual(["http_call saas:azure-openai ~"]);
-    expect(await one("def f(u): AzureChatOpenAI(azure_endpoint=u)")).toEqual(["http_call saas:azure-openai"]);
-    expect(await one('litellm.completion(model="openai/m", api_base="http://llm:80/v1")')).toEqual(LOCAL);
-    expect(await one('litellm.completion(model="openai/m", api_base="https://api.anthropic.com/v1")')).toEqual(["http_call saas:anthropic"]);
-    expect(await one('litellm.completion(model="openai/m", api_base="https://europe-west1-aiplatform.googleapis.com/v1")')).toEqual(["http_call cloud:vertexai"]);
-    expect(await one("def f(u): litellm.completion(model='azure/m', api_base=u)")).toEqual(["http_call saas:azure-openai"]);
-    expect(await one('litellm.completion(model="anthropic/m", api_base="https://proxy/a")')).toEqual(["http_call saas:anthropic ~"]);
-    expect(await one('Router(model_list=[{"litellm_params": {"model": "openai/m", "api_base": "http://llm:80/v1"}}])')).toEqual(LOCAL);
-    expect(await one('init_chat_model("openai:m", base_url="http://llm:80/v1")')).toEqual(LOCAL);
-    expect(await one('litellm.api_base = "http://llm/v1"', 'litellm.completion(model="openai/m")')).toEqual(LOCAL);
-    expect(await one('openai.base_url = "http://llm/v1"', "openai.chat.completions.create()")).toEqual(LOCAL);
+describe("module-level openai client", () => {
+  it("openai.base_url decides the provider (created clients: llm-endpoint-parity.test.ts)", async () => {
+    const one = async (url: string) => out(await scan(src("import openai", `openai.base_url = "${url}"`, "openai.chat.completions.create()")));
+    expect(await one("http://llm/v1")).toEqual(["http_call saas:openai ~"]);
+    expect(await one("https://api.anthropic.com/v1")).toEqual(["http_call saas:anthropic"]);
+    expect(await one("https://europe-west1-aiplatform.googleapis.com/v1")).toEqual(["http_call cloud:vertexai"]);
   });
 });
 

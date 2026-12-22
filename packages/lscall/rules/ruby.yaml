@@ -15,7 +15,7 @@
 #   db:elastic:<name>   layer data
 #   db:mongo:<collection>          layer data       mongo
 #   queue:pubsub:<name>            layer messaging  google-cloud-pubsub (topic or subscription, last segment)
-#   saas:stripe|openai|anthropic|twilio|bedrock|sendgrid|slack|github
+#   saas:stripe|openai|anthropic|twilio|bedrock|sendgrid
 # stomp (queue:jms), EventBridge, Kafka and RabbitMQ come from the extractor.
 #
 # Ruby specifics (see ruby.ts):
@@ -32,7 +32,7 @@
 # - `Mongo::Collection`, `Sequel::Dataset`, `Google::Cloud::PubSub::Topic|Subscription` are bindings for one named resource
 #   (`client[:users]`, `DB[:orders]`, `pubsub.topic("t")`), made by src/extractors/languages/ruby-handles.ts.
 # - In argLiteral patterns \u0000 stands for an unresolved part, so `^\s*\u0000` is SQL that is not known.
-# - Gem names in importPrefix (`octokit`, `slack-ruby-client`) match the `require`, not the constant.
+# - Gem names in importPrefix (`sendgrid-ruby`) match the `require`, not the constant.
 #
 # Known gaps:
 # - aws-sdk resource API (`Aws::S3::Resource.new.bucket("b").object("k").put`): name on an intermediate call.
@@ -43,7 +43,7 @@
 # - ruby-openai Azure mode (`OpenAI::Client.new(api_type: :azure)`) is reported as saas:openai.
 pack: ruby
 version: "1.0.0"
-description: aws-sdk (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager), ActiveRecord, redis-rb, Stripe, OpenAI, Anthropic, Twilio, pg, mysql2, tiny_tds, ibm_db, Elasticsearch, Mongo, Sequel, Pub/Sub, Bedrock, SendGrid, Slack, Octokit for Ruby.
+description: aws-sdk (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager), ActiveRecord, redis-rb, Stripe, OpenAI, Anthropic, Twilio, pg, mysql2, tiny_tds, ibm_db, Elasticsearch, Mongo, Sequel, Pub/Sub, Bedrock, SendGrid for Ruby.
 languages: [rb]
 rules:
   # ================================================================== aws-sdk S3
@@ -813,47 +813,3 @@ rules:
     target:
       idTemplate: "saas:sendgrid"
       label: "SendGrid Mail"
-
-  - id: rb-slack-web
-    description: "slack-ruby-client Slack::Web::Client#chat_postMessage -> saas:slack"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: ["Slack::Web", "Slack::Web::*", "slack-ruby-client"]
-      constructor: Client
-      callPattern: "*"
-      notCallPattern: "logger|token|config|endpoint|user_agent|proxy|timeout|open_timeout|adapter|ca_path|ca_file|default_page_size|conversations_id_page_size|users_id_page_size|default_max_retries|reset"
-    target:
-      idTemplate: "saas:slack"
-      label: "Slack API"
-
-  - id: rb-slack-notifier
-    description: "slack-notifier Slack::Notifier#ping|post -> saas:slack"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: ["Slack::Notifier"]
-      constructor: Notifier
-      callPattern: "ping|post"
-    target:
-      idTemplate: "saas:slack"
-      label: "Slack API"
-
-  - id: rb-octokit
-    description: "Octokit::Client#create_issue, #repo, .. -> saas:github"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: ["Octokit::Client", "Octokit::EnterpriseAdminClient", "Octokit::ManageGHESClient", "octokit"]
-      constructor: [Client, EnterpriseAdminClient, ManageGHESClient]
-      callPattern: "*"
-      notCallPattern: "auto_paginate|per_page|last_response|access_token|bearer_token|login|api_endpoint|web_endpoint|configure|reset|middleware|connection_options|user_agent|user_authenticated|token_authenticated|basic_authenticated|application_authenticated|agent|inspect|options|reset_agent|netrc|keys|same_options|as_app|client_without_redirects"
-    target:
-      idTemplate: "saas:github"
-      label: "GitHub API"

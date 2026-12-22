@@ -16,7 +16,7 @@
 #   queue:redis:<channel|stream>   redis-py pub/sub + streams (semantic facts in languages/python.ts)
 #   db:sql:proc:<name>             layer data       procedures: cursor.callproc, EXEC / CALL / {CALL} text
 #   db:elastic[:<index>]
-#   saas:twilio|sendgrid|slack|github|entra   layer saas
+#   saas:twilio|sendgrid   layer saas
 #   queue:jms is a semantic fact (languages/python-sdk.ts)
 #
 # Python specifics:
@@ -43,7 +43,7 @@
 # - A procedure call after another statement in the same string (`SET NOCOUNT ON; EXEC p`) is not seen.
 pack: python
 version: "1.0.0"
-description: boto3 (S3, SQS, SNS, DynamoDB, Secrets Manager, Lambda, Bedrock, EventBridge, Kinesis, Firehose), SQLAlchemy, psycopg2, asyncpg, redis-py, pymongo/motor, pika, aio-pika, Supabase, GCP Pub/Sub, Azure Service Bus/Blob/Key Vault, Stripe, OpenAI, Anthropic, Gemini, pyodbc, pymssql, ibm_db, LangChain, LiteLLM, Elasticsearch, Twilio, SendGrid, Slack, GitHub, Entra for Python.
+description: boto3 (S3, SQS, SNS, DynamoDB, Secrets Manager, Lambda, Bedrock, EventBridge, Kinesis, Firehose), SQLAlchemy, psycopg2, asyncpg, redis-py, pymongo/motor, pika, aio-pika, Supabase, GCP Pub/Sub, Azure Service Bus/Blob/Key Vault, Stripe, OpenAI, Anthropic, Gemini, pyodbc, pymssql, ibm_db, Elasticsearch, Twilio, SendGrid for Python.
 languages: [py]
 rules:
   # ================================================================== boto3 S3
@@ -462,57 +462,6 @@ rules:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
 
-  # read_sql takes a query or a table name; statements (`select(t)`, `text(...)`) are left to the SQLAlchemy rules.
-  - id: pandas-read-sql
-    description: "pandas read_sql|read_sql_query(sql, con) -> reads_from db:sql:<first table>"
-    layer: data
-    nodeKind: table
-    edgeKind: reads_from
-    confidence: exact
-    match:
-      on: new
-      importPrefix: pandas
-      constructor: [read_sql, read_sql_query]
-      argLiteral: { index: 0 }
-    capture:
-      table: "arg0|sqlTable|lower"
-    target:
-      idTemplate: "db:sql:{table}"
-      label: "SQL {table}"
-
-  - id: pandas-read-sql-kw
-    description: "pandas read_sql|read_sql_query(sql=...) -> reads_from db:sql:<first table>"
-    layer: data
-    nodeKind: table
-    edgeKind: reads_from
-    confidence: exact
-    match:
-      on: new
-      importPrefix: pandas
-      constructor: [read_sql, read_sql_query]
-    capture:
-      table: "kwarg:sql|sqlTable|lower"
-    target:
-      idTemplate: "db:sql:{table}"
-      label: "SQL {table}"
-
-  - id: pandas-read-table
-    description: "pandas read_sql(\"orders\") / read_sql_table(\"orders\") -> reads_from db:sql:orders"
-    layer: data
-    nodeKind: table
-    edgeKind: reads_from
-    confidence: exact
-    match:
-      on: new
-      importPrefix: pandas
-      constructor: [read_sql, read_sql_table]
-      argLiteral: { index: 0, pattern: "^[\\w.$]+$" }
-    capture:
-      table: "arg0|lower"
-    target:
-      idTemplate: "db:sql:{table}"
-      label: "SQL {table}"
-
   - id: psycopg-execute-composed
     description: "cursor.execute(sql.SQL(\"SELECT ... FROM orders\")) -> db:sql:orders"
     layer: data
@@ -744,6 +693,35 @@ rules:
       importPrefix: openai
       constructor: __llm_endpoint_vertex__
       callPattern: *openaiCalls
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
+
+  - id: openai-python-module-endpoint
+    description: "module-level openai client whose openai.base_url / api_base names another provider or an unknown server"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: openai
+      constructor: __llm_saas__
+    capture:
+      vendor: "arg0"
+    target:
+      idTemplate: "saas:{vendor}"
+
+  - id: openai-python-module-endpoint-vertex
+    description: "module-level openai client whose openai.base_url / api_base names Vertex AI"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: openai
+      constructor: __llm_vertex__
     target:
       idTemplate: "cloud:vertexai"
       label: "Vertex AI"
@@ -1563,94 +1541,6 @@ rules:
       idTemplate: "saas:supabase-auth"
       label: "Supabase Auth"
 
-  # ================================================================== LLM wrappers (synthetic creations)
-  # languages/python-sdk.ts: __llm_saas__(vendor) for LiteLLM and LangChain
-  # init_chat_model, whose provider is part of the model string.
-  - id: llm-provider
-    description: "litellm.completion(model=\"anthropic/...\") -> saas:anthropic (never an id for the wrapper)"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: litellm
-      constructor: __llm_saas__
-    capture:
-      vendor: "arg0"
-    target:
-      idTemplate: "saas:{vendor}"
-
-  - id: llm-provider-vertex
-    description: "litellm.completion(model=\"vertex_ai/...\") -> cloud:vertexai"
-    layer: cloud
-    nodeKind: cloud_resource
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: litellm
-      constructor: __llm_vertex__
-    target:
-      idTemplate: "cloud:vertexai"
-      label: "Vertex AI"
-
-  - id: langchain-openai
-    description: "LangChain ChatOpenAI(...) -> saas:openai"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: [langchain_openai, "langchain_openai.*", langchain.chat_models, langchain.llms, langchain.embeddings, langchain_community.chat_models, langchain_community.llms, langchain_community.embeddings]
-      constructor: [ChatOpenAI, OpenAI, OpenAIEmbeddings]
-    target:
-      idTemplate: "saas:openai"
-      label: "OpenAI API"
-
-  - id: langchain-azure-openai
-    description: "LangChain AzureChatOpenAI(...) -> saas:azure-openai"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: [langchain_openai, "langchain_openai.*", langchain.chat_models, langchain.llms, langchain.embeddings, langchain_community.chat_models, langchain_community.llms, langchain_community.embeddings]
-      constructor: [AzureChatOpenAI, AzureOpenAI, AzureOpenAIEmbeddings]
-    target:
-      idTemplate: "saas:azure-openai"
-      label: "Azure OpenAI"
-
-  - id: langchain-anthropic
-    description: "LangChain ChatAnthropic(...) -> saas:anthropic"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: [langchain_anthropic, "langchain_anthropic.*", langchain.chat_models, langchain.llms, langchain.embeddings, langchain_community.chat_models, langchain_community.llms, langchain_community.embeddings]
-      constructor: [ChatAnthropic, AnthropicLLM]
-    target:
-      idTemplate: "saas:anthropic"
-      label: "Anthropic API"
-
-  - id: langchain-bedrock
-    description: "LangChain ChatBedrock(...) -> saas:bedrock"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: [langchain_aws, "langchain_aws.*", langchain.chat_models, langchain.llms, langchain.embeddings, langchain_community.chat_models, langchain_community.llms, langchain_community.embeddings]
-      constructor: [ChatBedrock, ChatBedrockConverse, BedrockLLM, BedrockEmbeddings, BedrockChat, Bedrock]
-    target:
-      idTemplate: "saas:bedrock"
-      label: "Amazon Bedrock"
-
   - id: elastic-read-py
     description: "es.search|get|count|mget|exists(index=...) -> db:elastic:<index>"
     layer: data
@@ -1747,60 +1637,3 @@ rules:
     target:
       idTemplate: "saas:sendgrid"
       label: "SendGrid Mail"
-
-  - id: slack-py
-    description: "slack_sdk WebClient().chat_postMessage(...), WebhookClient(url).send(...), slack_bolt app.client.*"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: [slack_sdk, "slack_sdk.*", slack_bolt, "slack_bolt.*"]
-      constructor: [WebClient, AsyncWebClient, WebhookClient, AsyncWebhookClient, App, AsyncApp]
-      callPattern: ["chat_postMessage|chat_postEphemeral|chat_update|chat_delete|chat_scheduleMessage|chat_getPermalink|conversations_list|conversations_history|conversations_replies|conversations_open|conversations_create|conversations_invite|conversations_join|conversations_info|conversations_members|users_info|users_list|users_lookupByEmail|users_profile_get|files_upload|files_upload_v2|files_info|reactions_add|reactions_remove|views_open|views_publish|views_push|views_update|auth_test|oauth_v2_access|pins_add|team_info|usergroups_list|api_call|send|send_dict", "client.*"]
-    target:
-      idTemplate: "saas:slack"
-      label: "Slack API"
-
-  - id: pygithub
-    description: "Github(auth=...).get_repo(\"o/r\"), repo.create_issue(...)"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: [github, "github.*"]
-      constructor: [Github, GithubIntegration]
-      callPattern: "**.*"
-      notCallPattern: "close"
-    target:
-      idTemplate: "saas:github"
-      label: "GitHub API"
-
-  - id: entra-azure-identity-py
-    description: "azure.identity DefaultAzureCredential() / ClientSecretCredential(...) -> saas:entra"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      on: new
-      importPrefix: [azure.identity, "azure.identity.*"]
-      constructor: [DefaultAzureCredential, ClientSecretCredential, CertificateCredential, ManagedIdentityCredential, WorkloadIdentityCredential, OnBehalfOfCredential, InteractiveBrowserCredential, DeviceCodeCredential, AuthorizationCodeCredential, ClientAssertionCredential, UsernamePasswordCredential]
-    target:
-      idTemplate: "saas:entra"
-      label: "Microsoft Entra ID"
-
-  - id: entra-msal-py
-    description: "msal.ConfidentialClientApplication(...).acquire_token_for_client(...) -> saas:entra"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: [msal, "msal.*"]
-      constructor: [ConfidentialClientApplication, PublicClientApplication, ClientApplication]
-      callPattern: "acquire_token_for_client|acquire_token_silent|acquire_token_silent_with_error|acquire_token_on_behalf_of|acquire_token_interactive|acquire_token_by_authorization_code|acquire_token_by_auth_code_flow|acquire_token_by_refresh_token|acquire_token_by_username_password|acquire_token_by_device_flow|initiate_auth_code_flow|initiate_device_flow|get_authorization_request_url"
-    target:
-      idTemplate: "saas:entra"
-      label: "Microsoft Entra ID"

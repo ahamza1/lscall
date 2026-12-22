@@ -75,7 +75,7 @@ import { endpointFacts, sdkFacts, valueOf as valueIn, type NamedValue } from "./
  *              `KafkaConsumer("t")`; celery `@app.task(name=)` / `@shared_task` -> queue:celery:<name>
  *              (function name when no `name=`).
  *   routes     (also) flask_restful `api.add_resource(Resource, "/a", "/b")`: one per HTTP verb of the class.
- *   python-sdk.ts: stomp.py (producers / consumers), LiteLLM (synthetic creations).
+ *   python-sdk.ts: stomp.py (producers / consumers), base URLs of LLM clients.
  *
  * Branches (python-flow.ts): a router, name, topic, URL or SQL text that `if` / `match` / `try` or a conditional
  * expression decides gives one `inferred` fact per possible value; overwritten values do not count. Text that `+=` always
@@ -673,8 +673,6 @@ function extractPython(input: LanguageExtractInput): LangFileFacts {
     }
   }
   for (const c of facts.creations) {
-    const statement = c.module === "pandas" && /^read_sql/.test(c.ctorName ?? "") ? module.call(nodeOf.get(c)!)?.args[0] : undefined;
-    if (statement && project.evalAll(module, statement).some((v) => v.k === "obj" || v.k === "class")) c.args = []; // select(...) and text(...) have facts of their own
     // Table("stock", metadata, schema="wh"), MetaData(schema="wh")
     if (c.ctorName !== "Table" || !/^sqlalchemy(?:\.|$)/.test(c.module) || !c.args[0]) continue;
     const n = nodeOf.get(c);

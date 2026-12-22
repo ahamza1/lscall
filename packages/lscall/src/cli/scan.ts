@@ -14,7 +14,6 @@ import { BUNDLE_SKIPPED, skippedBundles } from "../extractors/ts-shared.js";
 import { getTsFacts, tsMatchFiles } from "../extractors/ts-facts.js";
 import { enabledLanguages, peekLanguageFacts } from "../extractors/languages/registry.js";
 import { unsupportedSdks, unsupportedWarning } from "../scan/unsupported.js";
-import { reconcileIacRoutes } from "../extractors/iac-shared.js";
 import { refineWithLsp } from "../refiners/lsp.js";
 
 // Single source of truth is package.json (same relative path from src/cli and dist/cli).
@@ -81,7 +80,6 @@ export async function runScan(paths: string[], out: string, cwd = process.cwd(),
   if (tsEnabled) results.push({ nodes: [], edges: [], filesScanned: 0, unresolved: skippedBundles(ctx) });
   results = reconcileProtoOwnership(ctx, active.map((e) => e.name), results);
   results = classifyGrpcBoilerplate(results);
-  results = reconcileIacRoutes(active.map((e) => e.name), results);
   const warnings: string[] = [];
   const warn = (w: string) => {
     warnings.push(w);

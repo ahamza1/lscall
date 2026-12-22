@@ -131,12 +131,10 @@ describe.skipIf(!hasRuby)("stores and SaaS", () => {
     ]);
   });
 
-  it("SendGrid, Slack, Octokit, Bedrock", async () => {
+  it("SendGrid, Bedrock", async () => {
     const one = async (...l: string[]) => out(await scan(src(...l)));
     expect(await one("sg = SendGrid::API.new(api_key: 'k')", "sg.client.mail._('send').post(request_body: m)")).toEqual(["http_call saas:sendgrid"]);
-    expect(await one("class N", "  def initialize(slack: Slack::Web::Client.new); @slack = slack; end", "  def go; @slack.chat_postMessage(channel: '#a', text: 't'); end", "end")).toEqual(["http_call saas:slack"]);
-    expect(await one("Slack::Notifier.new('https://hooks').ping('hi')")).toEqual(["http_call saas:slack"]);
-    expect(await one("gh = Octokit::Client.new(access_token: 't')", "gh.create_issue('o/r', 't')")).toEqual(["http_call saas:github"]);
+    expect(await one("class N", "  def initialize(sms: Twilio::REST::Client.new); @sms = sms; end", "  def go; @sms.messages.create(to: "+String.fromCharCode(39)+"1"+String.fromCharCode(39)+"); end", "end")).toEqual(["http_call saas:twilio"]);
     expect(await one("b = Aws::BedrockRuntime::Client.new", "b.converse(model_id: 'm', messages: [])")).toEqual(["http_call saas:bedrock"]);
   });
 

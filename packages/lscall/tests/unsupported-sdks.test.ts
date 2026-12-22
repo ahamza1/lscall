@@ -41,6 +41,20 @@ describe("unsupported SDK warnings", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("names SaaS SDKs and AI wrappers without a rule in every language, but not credential helpers", async () => {
+    const { warnings } = await warningsOf({
+      "package.json": pkg,
+      "src/a.ts": `import { generateText } from "ai"; import { openai } from "@ai-sdk/openai"; import { ChatOpenAI } from "@langchain/openai"; import { WebClient } from "@slack/web-api"; import { Octokit } from "@octokit/rest"; import * as msal from "@azure/msal-node"; import { connect } from "@planetscale/database"; import { GlideClient } from "@valkey/valkey-glide"; import { DefaultAzureCredential } from "@azure/identity";`,
+      "py/x.py": "import litellm\nfrom langchain_openai import ChatOpenAI\nfrom langchain.chat_models import init_chat_model\nfrom slack_sdk import WebClient\nfrom github import Github\nimport msal\nfrom azure.identity import DefaultAzureCredential\n",
+      "go/main.go": 'package main\nimport (\n\t"github.com/slack-go/slack"\n\t"github.com/google/go-github/v57/github"\n)\nfunc main() { slack.New("t"); github.NewClient(nil) }\n',
+      "rs/src/main.rs": "use slack_morphism::prelude::*;\nuse octocrab::Octocrab;\n",
+    });
+    expect(warnings.map((w) => /^warning: (.+) is imported in 1 (\w+) file/.exec(w)?.slice(1).join(" "))).toEqual([
+      "GitHub go", "GitHub py", "GitHub rs", "GitHub ts", "LangChain py", "LangChain ts", "LiteLLM py", "Microsoft Entra ID py", "Microsoft Entra ID ts",
+      "PlanetScale ts", "Slack go", "Slack py", "Slack rs", "Slack ts", "Valkey GLIDE ts", "Vercel AI SDK ts",
+    ]);
+  });
+
   it("a custom rule pack silences the warning", async () => {
     const { warnings } = await warningsOf(
       { "package.json": pkg, "src/a.ts": `import neo4j from "neo4j-driver"; neo4j.driver("x");` },

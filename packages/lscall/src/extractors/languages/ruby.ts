@@ -421,7 +421,7 @@ function extractRuby({ file, tree, abs, rel, service, ctx }: LanguageExtractInpu
       }
       case "optional_parameter":
       case "keyword_parameter": {
-        // `def initialize(client: Slack::Web::Client.new)`
+        // `def initialize(client: Twilio::REST::Client.new)`
         const nm = n.childForFieldName("name");
         const v = n.childForFieldName("value");
         if (nm && v) bindTarget(nm, v);

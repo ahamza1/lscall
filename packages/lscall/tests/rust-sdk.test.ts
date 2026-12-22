@@ -157,17 +157,15 @@ describe("stores, cloud and SaaS", () => {
     ]);
   });
 
-  it("Bedrock, Secrets Manager, Stripe, Slack, GitHub", async () => {
+  it("Bedrock, Secrets Manager, Stripe", async () => {
     const g = await scan(
       src(
-        "use slack_morphism::prelude::*; use octocrab::Octocrab; use stripe::Customer; use stripe_core::customer::CreateCustomer;",
+        "use stripe::Customer; use stripe_core::customer::CreateCustomer;",
         "async fn a(cfg: &SdkConfig) { let b = aws_sdk_bedrockruntime::Client::new(cfg); b.converse().model_id(\"m\").send().await; let s = aws_sdk_secretsmanager::Client::new(cfg); s.get_secret_value().secret_id(\"db-pass\").send().await; }",
         "async fn b(c: &stripe::Client) { CreateCustomer::new().name(\"x\").send(c).await; Customer::create(c, p).await; }",
-        "async fn d() { let client = SlackClient::new(conn()?); let session = client.open_session(&token); session.chat_post_message(&req).await; }",
-        "async fn e() { let crab = Octocrab::builder().personal_token(t).build()?; crab.issues(\"o\", \"r\").create(\"t\").send().await; octocrab::instance().pulls(\"o\", \"r\").list().send().await; }",
       ),
     );
-    expect(out(g)).toEqual(["http_call saas:bedrock", "http_call saas:github", "http_call saas:slack", "http_call saas:stripe", "uses cloud:secretsmanager:db-pass"]);
+    expect(out(g)).toEqual(["http_call saas:bedrock", "http_call saas:stripe", "uses cloud:secretsmanager:db-pass"]);
   });
 
   it("the same method names on other libraries, and clients that are only built, emit nothing", async () => {

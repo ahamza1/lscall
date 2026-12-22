@@ -175,17 +175,6 @@ const KNOWN: Record<string, { ns: string; needsUsing?: boolean }> = {
   // SaaS
   SendGridClient: { ns: "SendGrid" },
   ISendGridClient: { ns: "SendGrid" },
-  ISlackApiClient: { ns: "SlackNet" },
-  SlackApiClient: { ns: "SlackNet" },
-  GitHubClient: { ns: "Octokit" },
-  IGitHubClient: { ns: "Octokit" },
-  DefaultAzureCredential: { ns: "Azure.Identity" },
-  ManagedIdentityCredential: { ns: "Azure.Identity" },
-  ClientSecretCredential: { ns: "Azure.Identity" },
-  ClientCertificateCredential: { ns: "Azure.Identity" },
-  WorkloadIdentityCredential: { ns: "Azure.Identity" },
-  InteractiveBrowserCredential: { ns: "Azure.Identity" },
-  OnBehalfOfCredential: { ns: "Azure.Identity" },
   WebApplication: { ns: "Microsoft.AspNetCore.Builder" },
   WebApplicationBuilder: { ns: "Microsoft.AspNetCore.Builder" },
   // LLM SDKs (AnthropicClient -> Anthropic.SDK when that community package is imported; OpenAI client types

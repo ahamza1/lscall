@@ -28,7 +28,7 @@
 # - DynamoDB batch/transact commands (RequestItems / TransactItems keyed by table) are not covered.
 pack: data
 version: "1.0.0"
-description: Prisma, TypeORM, pg, mysql2, Knex, Sequelize, Kysely, Supabase, SQLite, mssql, tedious, ibm_db, Neon, PlanetScale, MongoDB, Mongoose, Redis / Valkey / Upstash (+ pub/sub, streams), Elasticsearch, DynamoDB.
+description: Prisma, TypeORM, pg, mysql2, Knex, Sequelize, Kysely, Supabase, SQLite, mssql, tedious, ibm_db, Neon, MongoDB, Mongoose, Redis / Valkey / Upstash (+ pub/sub, streams), Elasticsearch, DynamoDB.
 rules:
   # ================================================================== Prisma
   - id: prisma-read
@@ -363,7 +363,7 @@ rules:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
 
-  # ================================================================== SQLite / mssql / Neon / PlanetScale / tedious / ibm_db raw SQL, stored procedures
+  # ================================================================== SQLite / mssql / Neon / tedious / ibm_db raw SQL, stored procedures
   - id: better-sqlite3-sql
     description: "better-sqlite3 db.prepare|exec(sql), sqlite3/sqlite db.run|get|all|each(sql) -> db:sql:<first table> (SQL text only)"
     layer: data
@@ -406,22 +406,6 @@ rules:
       importPrefix: "@neondatabase/serverless"
       callPattern: "**"
       argLiteral: { index: 0, pattern: "\\b(?:[Ff][Rr][Oo][Mm]|[Ii][Nn][Tt][Oo]|[Uu][Pp][Dd][Aa][Tt][Ee]|[Jj][Oo][Ii][Nn]|[Tt][Aa][Bb][Ll][Ee])\\b" }
-    capture:
-      table: "arg0|sqlTable|lower"
-    target:
-      idTemplate: "db:sql:{table}"
-      label: "SQL {table}"
-
-  - id: planetscale-query
-    description: "@planetscale/database connect(..).execute(sql) / client.connection().execute(sql), tx.execute(sql) -> db:sql:<first table>"
-    layer: data
-    nodeKind: table
-    edgeKind: queries
-    confidence: exact
-    match:
-      importPrefix: "@planetscale/database"
-      callPattern: "**.execute"
-      argLiteral: { index: 0, pattern: *notProc }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -519,7 +503,7 @@ rules:
     edgeKind: queries
     confidence: exact
     match:
-      importPrefix: [typeorm, pg, mysql2, knex, sequelize, sequelize-typescript, mssql, "mssql/*", "@neondatabase/serverless", "@planetscale/database", ibm_db]
+      importPrefix: [typeorm, pg, mysql2, knex, sequelize, sequelize-typescript, mssql, "mssql/*", "@neondatabase/serverless", ibm_db]
       callPattern: "**"
       argLiteral: { index: 0, pattern: *isProc }
     capture:
@@ -760,87 +744,6 @@ rules:
       callPattern: "xReadGroup|XREADGROUP"
     capture:
       channel: "arg2.key"
-    target:
-      idTemplate: "queue:redis:{channel}"
-      label: "Redis {channel}"
-
-  - id: upstash-xread
-    description: "@upstash/redis redis.xread(stream, id) -> queue:redis:<stream> consumed"
-    layer: messaging
-    nodeKind: queue
-    edgeKind: consumes
-    confidence: exact
-    direction: incoming
-    match:
-      importPrefix: "@upstash/redis"
-      callPattern: xread
-      argLiteral: { index: 0 }
-    capture:
-      channel: "arg0"
-    target:
-      idTemplate: "queue:redis:{channel}"
-      label: "Redis {channel}"
-
-  - id: upstash-xreadgroup
-    description: "@upstash/redis redis.xreadgroup(group, consumer, stream, id) -> queue:redis:<stream> consumed"
-    layer: messaging
-    nodeKind: queue
-    edgeKind: consumes
-    confidence: exact
-    direction: incoming
-    match:
-      importPrefix: "@upstash/redis"
-      callPattern: xreadgroup
-      argLiteral: { index: 2 }
-    capture:
-      channel: "arg2"
-    target:
-      idTemplate: "queue:redis:{channel}"
-      label: "Redis {channel}"
-
-  - id: valkey-glide-command
-    description: "@valkey/valkey-glide client.<command>(...) -> db:redis (pub/sub + streams excluded)"
-    layer: data
-    nodeKind: datastore
-    edgeKind: queries
-    confidence: exact
-    match:
-      importPrefix: "@valkey/valkey-glide"
-      constructor: [GlideClient, GlideClusterClient, createClient]
-      callPattern: "*"
-      notCallPattern: "createClient|close|publish|xadd|xread|xreadgroup"
-    target:
-      idTemplate: "db:redis"
-      label: "Redis"
-
-  - id: valkey-glide-publish
-    description: "@valkey/valkey-glide client.publish(message, channel) -> queue:redis:<channel>"
-    layer: messaging
-    nodeKind: queue
-    edgeKind: publishes
-    confidence: exact
-    match:
-      importPrefix: "@valkey/valkey-glide"
-      constructor: [GlideClient, GlideClusterClient, createClient]
-      callPattern: publish
-    capture:
-      channel: "arg1"
-    target:
-      idTemplate: "queue:redis:{channel}"
-      label: "Redis {channel}"
-
-  - id: valkey-glide-xadd
-    description: "@valkey/valkey-glide client.xadd(stream, values) -> queue:redis:<stream>"
-    layer: messaging
-    nodeKind: queue
-    edgeKind: publishes
-    confidence: exact
-    match:
-      importPrefix: "@valkey/valkey-glide"
-      constructor: [GlideClient, GlideClusterClient, createClient]
-      callPattern: xadd
-    capture:
-      channel: "arg0"
     target:
       idTemplate: "queue:redis:{channel}"
       label: "Redis {channel}"

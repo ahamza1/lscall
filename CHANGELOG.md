@@ -20,14 +20,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tests/plugin-manifests.test.ts` checks that plugin versions match the `lscall` package, that skill frontmatter matches its folder, that manifest paths exist, that the skill documents every command.
 - "Agent plugins" install section in the README.
 - **Quarkus and JAX-RS:** routes, MicroProfile REST clients, Reactive Messaging channels, Panache, and services whose REST interface is generated from an OpenAPI file.
-- **ActiveMQ and JMS** in every language as `queue:jms:<name>`: plain JMS, message-driven beans, Camel, Apache.NMS and STOMP clients.
+- **ActiveMQ and JMS** as `queue:jms:<name>`: plain JMS, message-driven beans and Camel in Java and Kotlin, Apache.NMS in C#, and STOMP clients in TypeScript, Python and Ruby.
 - **SQL Server and DB2** drivers in every language, and stored procedures as `db:sql:proc:<name>`.
-- **AI:** Vercel AI SDK, LangChain and LiteLLM resolved to the provider.
-- **TypeScript:** Hono, Koa, Drizzle queries, `ky`, `got`, `iovalkey`, `@planetscale/database`, and SDK clients that are created and called in one expression.
+- **AI:** OpenAI and Anthropic clients with a custom base URL are resolved to the provider behind it.
+- **TypeScript:** Hono, Koa, Drizzle queries, `ky`, `got`, `iovalkey`, and SDK clients that are created and called in one expression.
 - **Python:** Django REST Framework routers, `aiohttp`, SQLModel, and reads and writes through the SQLAlchemy ORM.
 - **Go, Kotlin, Ruby and Rust:** Fiber, Ktor, and wider route, messaging and SDK support.
-- **Deployment files:** Serverless Framework, AWS SAM and CloudFormation, and Kubernetes Ingress.
-- **SaaS:** Entra, Slack and GitHub, plus Elasticsearch, Auth0, Okta, Twilio and SendGrid in more languages.
+- Elasticsearch, Twilio and SendGrid in more languages.
+- The HTML viewer shows the lscall logo in its header and has a favicon.
 - `scan` warns about known SDKs without a rule, files that could not be analysed, skipped minified bundles, and `.vue` and `.svelte` files.
 
 ### Changed

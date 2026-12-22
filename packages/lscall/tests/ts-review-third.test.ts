@@ -34,20 +34,13 @@ describe("LLM clients with a custom base URL", () => {
     expect(await tsEdges(`import OpenAI from "openai";\nawait new OpenAI({ baseURL: "https://api.anthropic.com/v1/" }).chat.completions.create({});`)).toEqual(["http_call saas:anthropic"]);
   });
 
-  it("Azure, Anthropic, LangChain and the AI SDK", async () => {
+  it("Azure and Anthropic", async () => {
     const one = async (src: string) => (await tsEdges(src)).join();
     const azure = (o: string) => one(`import { AzureOpenAI } from "openai";\nnew AzureOpenAI(${o}).chat.completions.create({});`);
     expect(await azure(`{ endpoint: process.env.AZURE_ENDPOINT }`)).toBe("http_call saas:azure-openai");
     expect(await azure(`{ endpoint: "https://x.openai.azure.com" }`)).toBe("http_call saas:azure-openai");
     expect(await azure(`{ endpoint: "http://localhost:8080" }`)).toBe("http_call saas:azure-openai ~");
     expect(await one(`import Anthropic from "@anthropic-ai/sdk";\nnew Anthropic({ baseURL: "https://proxy.acme.test" }).messages.create({});`)).toBe("http_call saas:anthropic ~");
-    expect(await one(`import { ChatOpenAI } from "@langchain/openai";\nexport const m = new ChatOpenAI({ configuration: { baseURL: "http://localhost:1234/v1" } });`)).toBe("http_call saas:openai ~");
-    expect(await one(`import { ChatOpenAI } from "@langchain/openai";\nexport const m = new ChatOpenAI({ model: "x" });`)).toBe("http_call saas:openai");
-    const ai = (factory: string, mod: string, o: string) => one(`import { generateText } from "ai";\nimport { ${factory} } from "${mod}";\nconst p = ${factory}(${o});\ngenerateText({ model: p("m") });`);
-    expect(await ai("createOpenAI", "@ai-sdk/openai", `{ baseURL: "https://api.openai.com/v1" }`)).toBe("http_call saas:openai");
-    expect(await ai("createOpenAI", "@ai-sdk/openai", `{ baseURL: "https://x.openai.azure.com/openai" }`)).toBe("http_call saas:azure-openai");
-    expect(await ai("createAzure", "@ai-sdk/azure", `{ baseURL: "https://x.openai.azure.com/openai" }`)).toBe("http_call saas:azure-openai");
-    expect(await ai("createOpenAICompatible", "@ai-sdk/openai-compatible", `{ baseURL: "http://localhost:1/v1" }`)).toBe("http_call saas:<dynamic> ?");
   });
 });
 

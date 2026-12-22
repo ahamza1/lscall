@@ -76,11 +76,6 @@ describe("go: SaaS clients", () => {
   const CASES: [string, string[], string, string?][] = [
     ["twilio", ["github.com/twilio/twilio-go"], "c := twilio.NewRestClient()\nc.Api.CreateMessage(p)"],
     ["sendgrid", ["github.com/sendgrid/sendgrid-go"], "c := sendgrid.NewSendClient(k)\nc.Send(m)"],
-    ["slack", ["github.com/slack-go/slack"], "", "type n struct { api *slack.Client }\nfunc (x *n) f() { x.api.PostMessage(ch, slack.MsgOptionText(\"a\", false)) }"],
-    ["slack", ["github.com/slack-go/slack"], "slack.PostWebhook(url, m)"],
-    ["github", ["github.com/google/go-github/v57/github"], "c := github.NewClient(nil).WithAuthToken(t)\nc.Issues.Create(ctx, o, r, i)"],
-    ["entra", ["github.com/Azure/azure-sdk-for-go/sdk/azidentity"], "cred, _ := azidentity.NewDefaultAzureCredential(nil)"],
-    ["entra", ["github.com/Azure/azure-sdk-for-go/sdk/azidentity"], "cred, _ := azidentity.NewOnBehalfOfCredentialWithSecret(t, c, a, s, nil)"],
   ];
   it.each(CASES)("saas:%s from %s", async (vendor, imports, body, decls) => {
     expect(await scan(prog(imports, body, decls))).toEqual([`svc|http_call|saas:${vendor}`]);

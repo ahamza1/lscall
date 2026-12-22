@@ -6,21 +6,19 @@ import { makeCtx } from "./helpers.js";
 // The base URL of an LLM client gives the same id and confidence in Python and TypeScript (extractors/llm-hosts.ts).
 
 const RANK = { exact: "", inferred: " ~", dynamic: " ?" };
-type Sdk = "openai" | "azure" | "anthropic" | "langchain";
+type Sdk = "openai" | "azure" | "anthropic";
 
 const py = (sdk: Sdk, url: string) =>
   ({
     openai: `from openai import OpenAI\nOpenAI(base_url=${url}).chat.completions.create()\n`,
     azure: `from openai import AzureOpenAI\nAzureOpenAI(azure_endpoint=${url}).chat.completions.create()\n`,
     anthropic: `from anthropic import Anthropic\nAnthropic(base_url=${url}).messages.create()\n`,
-    langchain: `from langchain_openai import ChatOpenAI\nllm = ChatOpenAI(base_url=${url})\n`,
   })[sdk];
 const ts = (sdk: Sdk, url: string) =>
   ({
     openai: `import OpenAI from "openai";\nnew OpenAI({ baseURL: ${url} }).chat.completions.create({});\n`,
     azure: `import { AzureOpenAI } from "openai";\nnew AzureOpenAI({ endpoint: ${url} }).chat.completions.create({});\n`,
     anthropic: `import Anthropic from "@anthropic-ai/sdk";\nnew Anthropic({ baseURL: ${url} }).messages.create({});\n`,
-    langchain: `import { ChatOpenAI } from "@langchain/openai";\nexport const llm = new ChatOpenAI({ configuration: { baseURL: ${url} } });\n`,
   })[sdk];
 
 async function edges(file: string, code: string): Promise<string[]> {
@@ -55,9 +53,6 @@ const ROWS: [Sdk, string, string | undefined, string][] = [
   ["anthropic", `"https://api.anthropic.com"`, undefined, "saas:anthropic"],
   ["anthropic", `"https://proxy.test"`, undefined, "saas:anthropic ~"],
   ["anthropic", `"https://us-east5-aiplatform.googleapis.com/v1"`, undefined, "cloud:vertexai"],
-  ["langchain", `"http://localhost:1234/v1"`, undefined, "saas:openai ~"],
-  ["langchain", `"https://api.anthropic.com/v1"`, undefined, "saas:anthropic"],
-  ["langchain", `"https://aiplatform.googleapis.com/v1"`, undefined, "cloud:vertexai"],
 ];
 
 describe("LLM base URLs in Python and TypeScript", () => {

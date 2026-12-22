@@ -17,7 +17,7 @@ Baseline: 2026-12-22, tool version 0.1.0. "Today" notes come from scanning small
 
 An item is done only when its ids match across languages, unresolved values become `dynamic` edges, and the full suite passes.
 
-Items 3.1 to 3.3, 4.1 to 4.3, 5.1, 5.3, 6.1 and 8.1, the Clerk, WorkOS, Resend, LaunchDarkly and PostHog parts of 8.2 to 8.4, and Vert.x and Quarkus `@Route` methods are built on the branch `feat/niche-integrations`.
+These are built on the branch `feat/niche-integrations`, not here: items 3.1 to 3.3, 4.1 to 4.3, 5.1 to 5.3, 6.1, 7.1 to 7.3, 8.1 to 8.4, `@planetscale/database` from 6.5, Valkey GLIDE, Upstash stream consumers, pandas SQL, and Vert.x and Quarkus `@Route` methods.
 
 ## Decisions
 
@@ -116,7 +116,7 @@ Needs D5.
 ## Step 5: AI and vector stores
 
 - [ ] **5.1 Vector databases.** Pinecone, Qdrant and Weaviate. TS and Python.
-- [x] **5.2 AI wrappers.** Vercel AI SDK, LangChain and LiteLLM, resolved to the provider's existing id (`saas:openai`), never a second id for the wrapper.
+- [ ] **5.2 AI wrappers.** Vercel AI SDK, LangChain and LiteLLM, resolved to the provider's existing id (`saas:openai`), never a second id for the wrapper.
 - [ ] **5.3 MCP.** Servers, tools and client connections. Propose an id scheme first.
 
 ## Step 6: TypeScript and Python gaps
@@ -125,25 +125,27 @@ Needs D5.
 - [x] **6.2 Drizzle queries.** Today `pgTable` gives a table, but `db.select().from(users)` gives no edge.
 - [x] **6.3 HTTP clients.** `ky`, `got` and Python `aiohttp`.
 - [x] **6.4 Django REST Framework** `router.register`, including nested `include()`.
-- [x] **6.5 Drop-in database clients.** `iovalkey` as `db:redis`, `@planetscale/database` as SQL.
+- [ ] **6.5 Drop-in database clients.** `iovalkey` as `db:redis` (built), `@planetscale/database` as SQL.
 
 ## Step 7: Deployment files
 
 Settle D7 first.
 
-- [x] **7.1 Serverless Framework.** HTTP routes and queue triggers.
-- [x] **7.2 AWS SAM and CloudFormation.** The same, plus queues, topics and tables.
-- [x] **7.3 Kubernetes Ingress.** Host and path to service, joined to existing routes.
+- [ ] **7.1 Serverless Framework.** HTTP routes and queue triggers.
+- [ ] **7.2 AWS SAM and CloudFormation.** The same, plus queues, topics and tables.
+- [ ] **7.3 Kubernetes Ingress.** Host and path to service, joined to existing routes.
 
 ## Step 8: Analytics, SaaS and remaining frameworks
 
 Mostly independent YAML rules, so these can be done in parallel.
 
 - [ ] **8.1 Analytics.** ClickHouse and Snowflake.
-- [x] **8.2 Identity.** Clerk, WorkOS and Entra.
-- [x] **8.3 Messaging SaaS.** Resend and Slack.
-- [x] **8.4 Developer and product tools.** GitHub, LaunchDarkly and PostHog.
-- [x] **8.5 Language parity.** Elasticsearch has a rule only in TS. Auth0, Okta, Twilio and SendGrid are missing in several languages.
+- [ ] **8.2 Identity.** Clerk, WorkOS and Entra.
+- [ ] **8.3 Messaging SaaS.** Resend and Slack.
+- [ ] **8.4 Developer and product tools.** GitHub, LaunchDarkly and PostHog.
+- [ ] **8.5 Language parity.** Elasticsearch has a rule only in TS. Auth0, Okta, Twilio and SendGrid are missing in several languages.
+  - Built: Elasticsearch in every language; Twilio and SendGrid in every language except Rust.
+  - Open: Auth0 and Okta are still TypeScript only, and other languages skip them without a warning.
 - [x] **8.6 Ktor** routes and client.
 - [x] **8.7 Fiber** routes.
 
@@ -163,11 +165,13 @@ New languages, including PHP/Laravel. Revisit after step 2.
 
 Newest first: date, item, what changed, anything left open.
 
+- 2026-12-22: Entra, GitHub, Slack, LangChain, LiteLLM, the Vercel AI SDK, pandas SQL, Serverless, SAM, CloudFormation, Ingress, Valkey GLIDE, Upstash stream consumers and PlanetScale moved to `feat/niche-integrations`, to keep the first version focused. A scan warns when it finds one of these SDKs, except `azure-identity`, pandas and Upstash; deployment files give no warning.
 - 2026-12-22: steps 1 to 8 built (part of them on `feat/niche-integrations`), each with positive and negative tests, and reviewed in three passes by an agent that did not write the code. Real projects scanned: Quarkus Super Heroes, eShop, the FastAPI full-stack template.
   - Goldens changed on purpose: rule edges state why they are inferred (`multi-tech-monorepo`); SQLAlchemy ORM reads and writes (`polyglot-estate`, `query`); a Nest controller with no visible application is inferred (`sample-monorepo`).
   - 1.6 stays out of `graph.json`: the warning is CLI output only.
-  - 7.x reads Serverless, SAM, CloudFormation and Ingress. Terraform triggers wait for D7.
+  - 7.x (on `feat/niche-integrations`) reads Serverless, SAM, CloudFormation and Ingress. Terraform triggers wait for D7.
   - Known gaps:
+    - Go and Rust STOMP clients are not covered and are skipped without a warning.
     - More than 16 (Python, Ruby, Rust), 32 (Go) or 64 (C#) possible values for one name are not listed one by one.
     - TypeScript gives one dynamic edge, not one per value, when a variable has several values.
     - Text inside Postgres `$$` strings can be read as SQL.

@@ -423,12 +423,7 @@ describe.skipIf(!hasCSharp)("dotnet: search, vector stores and SaaS", () => {
     ["twilio", ["Twilio", "Twilio.Rest.Api.V2010.Account"], `TwilioClient.Init(sid, token);\nawait MessageResource.CreateAsync(body: "x", to: n);`],
     ["twilio", [], `Twilio.Rest.Api.V2010.Account.MessageResource.Create(body: "x", to: n);`],
     ["twilio", ["Sms = Twilio.Rest.Api.V2010.Account.MessageResource"], `await Sms.CreateAsync(body: "x");`],
-    ["github", [], `var gh = new Octokit.GitHubClient(new Octokit.ProductHeaderValue("x"));\nawait gh.Issue.Create("o", "r", i);`],
-    ["slack", [], `await _slack.WithAccessToken(t).Chat.PostMessage(m);`, "  private readonly SlackNet.ISlackApiClient _slack;"],
     ["sendgrid", ["SendGrid", "SendGrid.Helpers.Mail"], `var msg = new SendGridMessage(); msg.AddTo(x); await _mail.SendEmailAsync(msg);`, "  private readonly ISendGridClient _mail;"],
-    ["slack", ["SlackNet", "SlackNet.WebApi"], `await _slack.Chat.PostMessage(new Message { Text = "x" });`, "  private readonly ISlackApiClient _slack;"],
-    ["github", ["Octokit"], `var gh = new GitHubClient(new ProductHeaderValue("x"));\nawait gh.Issue.Create("o", "r", i);`],
-    ["entra", ["Azure.Identity"], `var cred = new DefaultAzureCredential();`],
   ];
   it.each(SAAS)("saas:%s", async (vendor, usings, body, members) => {
     expect(await scan(cls(usings, body, members))).toEqual([`svc|http_call|saas:${vendor}`]);

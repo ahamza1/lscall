@@ -11,11 +11,11 @@ const calls = (src: string) => {
 
 describe("clients created and used in one expression", () => {
   it("SaaS SDKs", async () => {
-    const g = await scanTs(`import { Octokit } from "@octokit/rest";
-import { WebClient } from "@slack/web-api";
-await new Octokit().repos.get({} as any);
-await new WebClient("t").chat.postMessage({} as any);`);
-    expect(edgesOf(g)).toEqual(["github", "slack"].map((v) => `http_call saas:${v}`));
+    const g = await scanTs(`import Stripe from "stripe";
+import OpenAI from "openai";
+await new Stripe("k").customers.create({} as any);
+await new OpenAI().chat.completions.create({} as any);`);
+    expect(edgesOf(g)).toEqual(["openai", "stripe"].map((v) => `http_call saas:${v}`));
     for (const e of Object.values(g.edgesById)) expect(e.locations, e.id).toHaveLength(1);
   });
 
@@ -27,7 +27,6 @@ import mysql from "mysql2/promise";
 import { PrismaClient } from "@prisma/client";
 import Redis from "ioredis";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
-import { getOctokit } from "@actions/github";
 import { pool } from "./db";
 declare const shared: any;
 await (new Pool() as Pool).query("SELECT * FROM a");
@@ -35,12 +34,11 @@ await mysql.createPool({}).query("SELECT * FROM b");
 await (new PrismaClient()!).user.findMany();
 await (shared ?? new Redis()).publish("ch", "x");
 await new S3Client({}).send(new PutObjectCommand({ Bucket: "files" }));
-await getOctokit("t").rest.issues.create({});
 await (await pool()).query("SELECT * FROM c");
 const users = new Pool().query("SELECT * FROM d");`,
         "src/db.ts": `import { Pool } from "pg";\nexport async function pool() { return new Pool(); }`,
       }),
-    ).toEqual(["http_call saas:github", "publishes queue:redis:ch", "queries db:sql:a", "queries db:sql:b", "queries db:sql:c", "queries db:sql:d", "reads_from db:prisma:user", "writes_to cloud:s3:files"]);
+    ).toEqual(["publishes queue:redis:ch", "queries db:sql:a", "queries db:sql:b", "queries db:sql:c", "queries db:sql:d", "reads_from db:prisma:user", "writes_to cloud:s3:files"]);
   });
 
   it("facts equal those of a variable, once per call", () => {

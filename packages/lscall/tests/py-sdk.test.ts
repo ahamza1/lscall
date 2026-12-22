@@ -176,31 +176,6 @@ describe("vector stores", () => {
   });
 });
 
-describe("LLM wrappers", () => {
-  it("LangChain classes map to the provider's id", async () => {
-    const g = await scan(src("from langchain_openai import ChatOpenAI, AzureChatOpenAI", "from langchain_anthropic import ChatAnthropic as CA", "import langchain_aws", "from langchain_google_genai import ChatGoogleGenerativeAI", "ChatOpenAI(model='x')", "llm = AzureChatOpenAI()", "CA(model='c')", "langchain_aws.ChatBedrock()", "ChatGoogleGenerativeAI()"));
-    expect(out(g)).toEqual(["http_call saas:anthropic", "http_call saas:azure-openai", "http_call saas:bedrock", "http_call saas:gemini", "http_call saas:openai"]);
-  });
-  it("LiteLLM and init_chat_model: provider from the model string", async () => {
-    const one = async (...l: string[]) => out(await scan(src("import litellm", "from litellm import completion as ask, acompletion, Router", "from langchain.chat_models import init_chat_model", ...l)));
-    expect(await one('litellm.completion(model="anthropic/claude-x", messages=[])')).toEqual(["http_call saas:anthropic"]);
-    expect(await one('M = "azure/gpt"', "ask(M, [])")).toEqual(["http_call saas:azure-openai ~"]);
-    expect(await one('ask(model="gpt-4o")')).toEqual(["http_call saas:openai ~"]);
-    expect(await one('ask(model="vertex_ai/gemini-pro")')).toEqual(["http_call cloud:vertexai"]);
-    expect(await one("async def f(n): await acompletion(model=f'bedrock/{n}')")).toEqual(["http_call saas:bedrock"]);
-    expect(await one('Router(model_list=[{"model_name": "a", "litellm_params": {"model": "openai/x"}}, {"model_name": "b", "litellm_params": {"model": "gemini/y"}}])')).toEqual(["http_call saas:gemini", "http_call saas:openai"]);
-    expect(await one('init_chat_model("claude-x", model_provider="anthropic")')).toEqual(["http_call saas:anthropic"]);
-    const g = await scan(src("import litellm", 'litellm.completion(model="groq/llama")', "def f(m): litellm.completion(model=m)"));
-    expect(out(g)).toEqual(["http_call saas:<dynamic> ?"]);
-    expect(reasonOf(g, "saas:<dynamic>")).toMatch(/unknown LLM provider "groq"/);
-  });
-  it("completion() of another module is nothing", async () => {
-    expect(out(await scan(src("import litellm", "from shell import completion", 'completion(model="openai/x")')))).toEqual([]);
-  });
-});
-
-
-
 describe("analytics, search and SaaS", () => {
   it("ClickHouse, Snowflake, Elasticsearch", async () => {
     const g = await scan(
@@ -235,10 +210,6 @@ describe("analytics, search and SaaS", () => {
     const cases: [string, string[]][] = [
       ["twilio", ["from twilio.rest import Client", "Client(a, b).messages.create(to='x')"]],
       ["sendgrid", ["import sendgrid", "sg = sendgrid.SendGridAPIClient(k)", "sg.client.mail.send.post(request_body={})"]],
-      ["slack", ["from slack_sdk.web.async_client import AsyncWebClient", "c = AsyncWebClient(token=t)", "async def f(): await c.chat_postMessage(channel='x')"]],
-      ["github", ["from github import Github, Auth", "repo = Github(auth=Auth.Token(t)).get_repo('o/r')", "repo.create_issue(title='x')"]],
-      ["entra", ["from azure.identity.aio import DefaultAzureCredential", "DefaultAzureCredential()"]],
-      ["entra", ["import msal", "a = msal.ConfidentialClientApplication('i')", "a.acquire_token_for_client(scopes=[])"]],
     ];
     for (const [vendor, code] of cases) expect(out(await scan(src(...code))), vendor).toEqual([`http_call saas:${vendor}`]);
   });
@@ -265,12 +236,4 @@ describe("clients and constants from other modules", () => {
     });
     expect(out(g)).toEqual(["queries db:sql:a", "queries db:sql:b", "queries db:sql:c", "queries db:sql:d"]);
   });
-});
-
-describe("argument positions and current major versions of the SDKs", () => {
-  it("litellm text_completion(prompt, model): the prompt is not the model", async () => {
-    const g = await scan(src("import litellm", 'litellm.text_completion("claude is great", "openai/gpt-3.5-turbo-instruct")', 'litellm.atext_completion(prompt="x", model="gemini/gemini-pro")'));
-    expect(out(g)).toEqual(["http_call saas:gemini", "http_call saas:openai"]);
-  });
-
 });

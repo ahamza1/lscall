@@ -329,7 +329,7 @@ class A {
     client.GetPropertiesOfSecrets();
   }
 }`),
-    ).toEqual(["service:svc|http_call|saas:entra exact", "service:svc|uses|cloud:keyvault:db-password exact"]);
+    ).toEqual(["service:svc|uses|cloud:keyvault:db-password exact"]);
   });
 
   it("negative: SecretClient / Table / IConnection without their namespace bind to nothing", async () => {

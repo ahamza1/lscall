@@ -25,7 +25,7 @@
 #   `client.New(key, nil)` also matches (it is still a Stripe dependency).
 pack: go
 version: "1.0.0"
-description: Go database/sql, pgx, sqlx, go-redis, aws-sdk-go-v2 (S3, SQS, SNS, DynamoDB, Lambda, Bedrock, Secrets Manager, EventBridge, Kinesis, Firehose), stripe-go, LLM SDKs, MongoDB, RabbitMQ, GCP Pub/Sub, Azure SDKs, stored procedures, Elasticsearch, Twilio, SendGrid, Slack, GitHub, azidentity.
+description: Go database/sql, pgx, sqlx, go-redis, aws-sdk-go-v2 (S3, SQS, SNS, DynamoDB, Lambda, Bedrock, Secrets Manager, EventBridge, Kinesis, Firehose), stripe-go, LLM SDKs, MongoDB, RabbitMQ, GCP Pub/Sub, Azure SDKs, stored procedures, Elasticsearch, Twilio, SendGrid.
 languages: [go]
 rules:
   # ================================================================== database/sql
@@ -1237,73 +1237,3 @@ rules:
     target:
       idTemplate: "saas:sendgrid"
       label: "SendGrid Mail"
-
-  - id: slack-api
-    description: "slack-go api.PostMessage|PostMessageContext|... on slack.New(token) -> saas:slack"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: github.com/slack-go/slack
-      constructor: [New, Client]
-      callPattern: "*"
-      notCallPattern: "Debug|Debugf|Debugln|NewRTM"
-    target:
-      idTemplate: "saas:slack"
-      label: "Slack API"
-
-  - id: slack-webhook
-    description: "slack-go slack.PostWebhook(url, msg) -> saas:slack"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: github.com/slack-go/slack
-      callPattern: "PostWebhook|PostWebhookContext|PostWebhookCustomHTTP|PostWebhookCustomHTTPContext"
-    target:
-      idTemplate: "saas:slack"
-      label: "Slack API"
-
-  - id: github-api
-    description: "go-github client.Repositories.Get(ctx, ...), client.Issues.Create(...) -> saas:github"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: github.com/google/go-github
-      constructor: [NewClient, NewClientWithEnvProxy, NewTokenClient, NewEnterpriseClient, WithAuthToken, WithEnterpriseURLs, Client]
-      callPattern: "*.*"
-      notCallPattern: "BaseURL|UploadURL|Client.*"
-    target:
-      idTemplate: "saas:github"
-      label: "GitHub API"
-
-  - id: github-graphql
-    description: "githubv4 client.Query|Mutate(ctx, &q, vars) -> saas:github"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: github.com/shurcooL/githubv4
-      constructor: [NewClient, NewEnterpriseClient, Client]
-      callPattern: "Query|Mutate"
-    target:
-      idTemplate: "saas:github"
-      label: "GitHub API"
-
-  - id: entra-credential
-    description: "azidentity.NewDefaultAzureCredential|NewClientSecretCredential|NewManagedIdentityCredential|...(...) -> saas:entra"
-    layer: saas
-    nodeKind: external_api
-    edgeKind: http_call
-    confidence: exact
-    match:
-      importPrefix: github.com/Azure/azure-sdk-for-go/sdk/azidentity
-      callPattern: "NewDefaultAzureCredential|NewClientSecretCredential|NewClientCertificateCredential|NewClientAssertionCredential|NewManagedIdentityCredential|NewWorkloadIdentityCredential|NewAzureCLICredential|NewInteractiveBrowserCredential|NewDeviceCodeCredential|NewOnBehalfOfCredentialWithSecret|NewOnBehalfOfCredentialWithCertificate|NewOnBehalfOfCredentialWithClientAssertions|NewAzurePipelinesCredential|NewUsernamePasswordCredential|NewEnvironmentCredential"
-    target:
-      idTemplate: "saas:entra"
-      label: "Microsoft Entra ID"
