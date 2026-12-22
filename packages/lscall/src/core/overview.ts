@@ -17,7 +17,7 @@
  */
 import type { CallEdge, CallGraph, CallNode, Confidence, DiffStatus, EdgeKind, Layer, MindMapView, NodeKind } from "./types.js";
 import { CONFIDENCE_RANK } from "./types.js";
-import { edgeLayer, layerOfId } from "./canonical.js";
+import { edgeLayer, layerOfId, rpcProtocol } from "./canonical.js";
 
 export interface OverviewNode {
   id: string; // group id: `service:<name>` or the node's own id
@@ -27,7 +27,7 @@ export interface OverviewNode {
   members: string[]; // sorted original node ids
   /** Drill-in target: the real node to focus. */
   focusId: string;
-  ports: { grpc: number; http: number; graphql: number; handlers: number; db: number };
+  ports: { grpc: number; http: number; graphql: number; handlers: number; db: number; /** Present only when the card serves any. */ trpc?: number; mcp?: number };
   selfCalls: number;
   selfEdgeIds: string[];
   /** Distinct cards that call this one / that this one calls (after aggregation, self excluded). */
@@ -149,7 +149,10 @@ export function projectOverview(graph: CallGraph, view: Pick<MindMapView, "hidde
     }
     g.members.push(id);
     if (n.kind === "service") g.focusId = id; // prefer the real service node for drill-in
-    if (n.kind === "rpc") g.ports.grpc++;
+    if (n.kind === "rpc") {
+      const p = rpcProtocol(id);
+      g.ports[p] = (g.ports[p] ?? 0) + 1;
+    }
     else if (n.kind === "route") g.ports.http++;
     else if (n.kind === "graphql_op") g.ports.graphql++;
     else if (n.kind === "handler") g.ports.handlers++;

@@ -164,7 +164,7 @@ const NON_STRING = new Set([
   "object_creation_expression", "lambda_expression", "array_creation_expression", "array_initializer", "decimal_integer_literal",
   "hex_integer_literal", "octal_integer_literal", "binary_integer_literal", "decimal_floating_point_literal", "null_literal", "class_literal",
   // kotlin
-  "lambda_literal", "integer_literal", "long_literal", "real_literal", "boolean_literal", "collection_literal", "anonymous_function", "object_literal",
+  "lambda_literal", "integer_literal", "long_literal", "real_literal", "boolean_literal", "null", "collection_literal", "anonymous_function", "object_literal",
   // cs
   "anonymous_object_creation_expression", "array_creation_expression", "implicit_array_creation_expression", "initializer_expression",
   "anonymous_method_expression", "implicit_object_creation_expression",
@@ -381,8 +381,11 @@ export class SitterFile {
               if (va.type !== "value_argument") continue;
               const kids = named(va);
               const hasEq = va.children.some((c) => c && !c.isNamed && c.type === "=");
-              if (hasEq && kids.length >= 2 && kids[0].type === "simple_identifier") info.kwargs.push([kids[0].text, kids[kids.length - 1]]);
-              else if (kids.length) info.args.push(kids[kids.length - 1]);
+              // `null` is an unnamed token in this grammar; dropping it would shift the arguments after it
+              const last = va.lastChild?.type === "null" ? va.lastChild : kids[kids.length - 1];
+              if (!last) continue;
+              if (hasEq && kids[0]?.type === "simple_identifier" && !last.equals(kids[0])) info.kwargs.push([kids[0].text, last]);
+              else info.args.push(last);
             }
           } else if (part.type === "annotated_lambda") {
             const l = named(part).find((c) => c.type === "lambda_literal");

@@ -1,4 +1,6 @@
 # Built-in rule pack: Messaging brokers (RabbitMQ, BullMQ, SQS, SNS, GCP Pub/Sub, Azure Service Bus).
+# STOMP/JMS needs more than one call expression:
+# src/extractors/ts-jms.ts.
 #
 # Canonical ids (src/core/canonical.ts): queue:<system>:<name>, layer messaging. Queue names keep their
 # case (queueId does not lower-case).
@@ -281,7 +283,7 @@ rules:
       constructor: PubSub
       callPattern: "topic"
     capture:
-      topic: "arg0"
+      topic: "arg0|lastSegment"   # also projects/<p>/topics/<name>
     target:
       idTemplate: "queue:pubsub:{topic}"
       label: "Pub/Sub {topic}"
@@ -298,7 +300,7 @@ rules:
       constructor: PubSub
       callPattern: "subscription"
     capture:
-      subscription: "arg0"
+      subscription: "arg0|lastSegment"   # also projects/<p>/subscriptions/<name>
     target:
       idTemplate: "queue:pubsub:{subscription}"
       label: "Pub/Sub subscription {subscription}"

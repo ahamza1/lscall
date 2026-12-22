@@ -10,10 +10,14 @@
 #   db:redis                       layer data       redis-py
 #   saas:stripe, saas:openai, saas:azure-openai, saas:anthropic, saas:gemini, saas:bedrock   layer saas
 #   cloud:lambda:<fn>, cloud:azureblob:<c>, cloud:supabase-storage:<b>, cloud:supabase-functions:<n>
-#   queue:eventbridge:default, queue:kinesis:<s>, queue:firehose:<s>, queue:rabbitmq:<x>, queue:pubsub:<t>,
+#   queue:eventbridge:<bus>, queue:kinesis:<s>, queue:firehose:<s>, queue:rabbitmq:<x>, queue:pubsub:<t>,
 #   queue:servicebus:<q>            layer messaging
 #   db:mongo:<collection>          layer data       pymongo / motor (read/write split by method)
 #   queue:redis:<channel|stream>   redis-py pub/sub + streams (semantic facts in languages/python.ts)
+#   db:sql:proc:<name>             layer data       procedures: cursor.callproc, EXEC / CALL / {CALL} text
+#   db:elastic[:<index>]
+#   saas:twilio|sendgrid   layer saas
+#   queue:jms is a semantic fact (languages/python-sdk.ts)
 #
 # Python specifics:
 # - Module prefixes are dotted (`sqlalchemy.orm`), and importPrefix "x" only matches `x` or `x/...`,
@@ -22,7 +26,12 @@
 #   ctorName = last callee segment or the imported name (`text(...)`, `sa.Table(...)`).
 # - SQLAlchemy / SQLModel / Flask-SQLAlchemy models: the extractor emits a synthetic creation
 #   (module "sqlalchemy", ctorName "__tablename__", arg0 = the value) for every class-level
-#   `__tablename__ = "..."` assignment, because the rule grammar has no assignment matcher.
+#   `__tablename__ = "..."` assignment, because the rule grammar has no assignment matcher. Statements and session
+#   calls on model classes come as `__orm_read__` / `__orm_write__`, SQLModel default tables as `__sqlmodel_table__`
+#   (languages/python-orm.ts).
+#
+# - Clients imported from another module, returned by a factory or given by a parameter annotation are bound like local
+#   ones, so `constructor` conditions work for them too.
 #
 # Known gaps (documented, not worked around):
 # - boto3 resource API: `s3.Bucket("b").put_object(...)` / `dynamodb.Table("t").put_item(...)`: the
@@ -31,9 +40,10 @@
 #   matcher cannot test); method names are service-specific enough (put_object, send_message, put_item).
 # - `session.execute(text("..."))`: the SQL is matched on the inner text() call; raw-string
 #   `execute("SELECT ...")` (SQLAlchemy 1.x) needs a fully literal SQL string.
+# - A procedure call after another statement in the same string (`SET NOCOUNT ON; EXEC p`) is not seen.
 pack: python
 version: "1.0.0"
-description: boto3 (S3, SQS, SNS, DynamoDB, Secrets Manager, Lambda, Bedrock, EventBridge, Kinesis, Firehose), SQLAlchemy, psycopg2, asyncpg, redis-py, pymongo/motor, pika, aio-pika, Supabase, GCP Pub/Sub, Azure Service Bus/Blob/Key Vault, Stripe, OpenAI, Anthropic, Gemini for Python.
+description: boto3 (S3, SQS, SNS, DynamoDB, Secrets Manager, Lambda, Bedrock, EventBridge, Kinesis, Firehose), SQLAlchemy, psycopg2, asyncpg, redis-py, pymongo/motor, pika, aio-pika, Supabase, GCP Pub/Sub, Azure Service Bus/Blob/Key Vault, Stripe, OpenAI, Anthropic, Gemini, pyodbc, pymssql, ibm_db, Elasticsearch, Twilio, SendGrid for Python.
 languages: [py]
 rules:
   # ================================================================== boto3 S3
@@ -231,6 +241,54 @@ rules:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
 
+  - id: sqlmodel-table
+    description: "class Car(SQLModel, table=True) without `__tablename__` -> db:sql:car (inferred)"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: sqlalchemy
+      constructor: __sqlmodel_table__
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlalchemy-orm-read
+    description: "select(Car) / .select_from|join(Car) / session.get|query(Car) -> reads_from the table of the model class"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      on: new
+      importPrefix: sqlalchemy
+      constructor: __orm_read__
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlalchemy-orm-write
+    description: "insert|update|delete(Car) / session.add|add_all|merge|delete(obj) / query(Car).delete() -> writes_to the table of the model class"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      on: new
+      importPrefix: sqlalchemy
+      constructor: __orm_write__
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
   - id: sqlalchemy-core-table
     description: "Core `Table(\"orders\", metadata, ...)` -> db:sql:orders"
     layer: data
@@ -258,6 +316,7 @@ rules:
       on: new
       importPrefix: [sqlalchemy, "sqlalchemy.*"]
       constructor: text
+      argLiteral: { index: 0, pattern: &notProc "^(?!\\s*(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s))" }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -352,6 +411,7 @@ rules:
       label: "SQL {table}"
 
   # ================================================================== DB-API drivers
+  # EXEC / CALL text names a procedure, not a table: the table rules skip it (*notProc) and the `*-proc-*` rules take it.
   - id: psycopg-execute
     description: "psycopg2/psycopg cursor.execute|executemany(sql) -> db:sql:<first table>"
     layer: data
@@ -359,8 +419,59 @@ rules:
     edgeKind: queries
     confidence: exact
     match:
-      importPrefix: [psycopg2, "psycopg2.*", psycopg, "psycopg.*"]
+      importPrefix: &psycopgMods [psycopg2, "psycopg2.*", psycopg, "psycopg.*"]
       callPattern: "**.execute|executemany"
+      argLiteral: { index: 0, pattern: *notProc }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: psycopg-execute-values
+    description: "psycopg2.extras execute_values|execute_batch(cur, sql, rows) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: *psycopgMods
+      constructor: [execute_values, execute_batch]
+    capture:
+      table: "arg1|sqlTable|lower"
+      tableKw: "kwarg:sql|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      fallbackIdTemplate: "db:sql:{tableKw}"
+      label: "SQL {table}"
+
+  - id: django-connection-execute
+    description: "django.db connection.cursor() / connections[alias].cursor(): execute|executemany(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: django.db
+      callPattern: "**.execute|executemany"
+      argLiteral: { index: 0, pattern: *notProc }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: psycopg-execute-composed
+    description: "cursor.execute(sql.SQL(\"SELECT ... FROM orders\")) -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: *psycopgMods
+      callPattern: "**.execute|executemany"
+      argNew: { index: 0, name: SQL }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -376,11 +487,127 @@ rules:
     match:
       importPrefix: asyncpg
       callPattern: "**.fetch|fetchrow|fetchval|execute|executemany"
+      argLiteral: { index: 0, pattern: *notProc }
     capture:
       table: "arg0|sqlTable|lower"
     target:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
+
+  - id: mssql-db2-execute
+    description: "pyodbc / pymssql (SQL Server) and ibm_db_dbi (DB2) cursor.execute|executemany(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [pyodbc, pymssql, ibm_db_dbi]
+      callPattern: "**.execute|executemany"
+      argLiteral: { index: 0, pattern: *notProc }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ibm_db is a function API with the connection first: exec_immediate(conn, sql), prepare(conn, sql).
+  - id: ibm-db-exec
+    description: "ibm_db.exec_immediate|prepare(conn, sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ibm_db
+      constructor: [exec_immediate, prepare]
+      argLiteral: { index: 1, pattern: *notProc }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: ibm-db-proc-text
+    description: "ibm_db.exec_immediate|prepare(conn, \"CALL p(?)\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ibm_db
+      constructor: [exec_immediate, prepare]
+      argLiteral: { index: 1, pattern: &isProc "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg1|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: ibm-db-callproc
+    description: "ibm_db.callproc(conn, \"p\", params) -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ibm_db
+      constructor: callproc
+    capture:
+      proc: "arg1|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: dbapi-callproc
+    description: "cursor.callproc(\"p\", params) -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [psycopg2, "psycopg2.*", pymssql, ibm_db_dbi]
+      callPattern: "**.callproc"
+    capture:
+      proc: "arg0|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: dbapi-proc-text
+    description: "cursor.execute(\"EXEC p ?\") / execute(\"{CALL p (?)}\") / execute(\"CALL p(%s)\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [psycopg2, "psycopg2.*", psycopg, "psycopg.*", asyncpg, pyodbc, pymssql, ibm_db_dbi, sqlalchemy, "sqlalchemy.*", django.db]
+      callPattern: "**.execute|executemany|fetch|fetchrow|fetchval|exec_driver_sql"
+      argLiteral: { index: 0, pattern: *isProc }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: sqlalchemy-proc-text
+    description: "text(\"EXEC p :id\") / text(\"CALL p(:id)\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: [sqlalchemy, "sqlalchemy.*"]
+      constructor: text
+      argLiteral: { index: 0, pattern: *isProc }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
 
   # ================================================================== Redis
   - id: redis-py-command
@@ -440,6 +667,64 @@ rules:
     target:
       idTemplate: "saas:openai"
       label: "OpenAI API"
+
+  - id: openai-python-endpoint
+    description: "openai client whose base URL names another provider or an unknown server (vendor from languages/python-sdk.ts)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: openai
+      constructor: __llm_endpoint__
+      callPattern: *openaiCalls
+    capture:
+      vendor: "ctorArg0"
+    target:
+      idTemplate: "saas:{vendor}"
+
+  - id: openai-python-endpoint-vertex
+    description: "openai client whose base URL names Vertex AI (vendor from languages/python-sdk.ts)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: openai
+      constructor: __llm_endpoint_vertex__
+      callPattern: *openaiCalls
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
+
+  - id: openai-python-module-endpoint
+    description: "module-level openai client whose openai.base_url / api_base names another provider or an unknown server"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: openai
+      constructor: __llm_saas__
+    capture:
+      vendor: "arg0"
+    target:
+      idTemplate: "saas:{vendor}"
+
+  - id: openai-python-module-endpoint-vertex
+    description: "module-level openai client whose openai.base_url / api_base names Vertex AI"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: openai
+      constructor: __llm_vertex__
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
 
   - id: openai-python-module
     description: "Module-level default client: openai.chat.completions.create(...) / legacy openai.ChatCompletion.create(...)"
@@ -612,6 +897,35 @@ rules:
       idTemplate: "saas:anthropic"
       label: "Anthropic API"
 
+  - id: anthropic-python-endpoint
+    description: "anthropic client whose base URL names another provider or an unknown server (vendor from languages/python-sdk.ts)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: anthropic
+      constructor: __llm_endpoint__
+      callPattern: *anthropicCalls
+    capture:
+      vendor: "ctorArg0"
+    target:
+      idTemplate: "saas:{vendor}"
+
+  - id: anthropic-python-endpoint-vertex
+    description: "anthropic client whose base URL names Vertex AI (vendor from languages/python-sdk.ts)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: anthropic
+      constructor: __llm_endpoint_vertex__
+      callPattern: *anthropicCalls
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"
+
   - id: anthropic-bedrock-python
     description: "AnthropicBedrock()/AsyncAnthropicBedrock() from the anthropic package -> saas:bedrock"
     layer: saas
@@ -694,20 +1008,23 @@ rules:
       idTemplate: "cloud:lambda:{fn}"
       label: "Lambda {fn}"
 
-  # The bus name sits inside the Entries list (Entries[i]["EventBusName"]); captures cannot index lists
-  # -> default bus, inferred (as the TS rule).
+  # The bus sits inside the Entries list; languages/python.ts gives one call per distinct bus, with it as the keyword
+  # EventBusName. No bus -> default (what AWS uses).
   - id: boto3-eventbridge-put-events
-    description: "events.put_events(Entries=[...]) -> queue:eventbridge:default"
+    description: "events.put_events(Entries=[{'EventBusName': b}]) -> queue:eventbridge:<bus>|default"
     layer: messaging
     nodeKind: queue
     edgeKind: publishes
-    confidence: inferred
+    confidence: exact
     match:
       importPrefix: [boto3, aioboto3]
       callPattern: ["put_events", "*.put_events"]
+    capture:
+      bus: "kwarg:EventBusName|lastSegment"
     target:
-      idTemplate: "queue:eventbridge:default"
-      label: "EventBridge default"
+      idTemplate: "queue:eventbridge:{bus}"
+      fallbackIdTemplate: "queue:eventbridge:default"
+      label: "EventBridge {bus}"
 
   # put_record is shared by Kinesis and Firehose: the stream kwarg tells them apart (no kwarg -> no edge).
   - id: boto3-kinesis-put
@@ -1223,3 +1540,100 @@ rules:
     target:
       idTemplate: "saas:supabase-auth"
       label: "Supabase Auth"
+
+  - id: elastic-read-py
+    description: "es.search|get|count|mget|exists(index=...) -> db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: &elasticMods [elasticsearch, "elasticsearch.*"]
+      constructor: &elasticClients [Elasticsearch, AsyncElasticsearch]
+      callPattern: "search|get|get_source|count|msearch|mget|exists|scroll"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-write-py
+    description: "es.index|bulk|update|delete|create(index=...) -> db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: *elasticMods
+      constructor: *elasticClients
+      callPattern: "index|bulk|update|delete|create|update_by_query|delete_by_query"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-helpers-write-py
+    description: "helpers.bulk|async_bulk|streaming_bulk|parallel_bulk(es, actions, index=...) -> writes_to db:elastic"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      on: new
+      importPrefix: *elasticMods
+      constructor: [bulk, async_bulk, streaming_bulk, async_streaming_bulk, parallel_bulk]
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-helpers-read-py
+    description: "helpers.scan|async_scan(es, index=...) -> reads_from db:elastic"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      on: new
+      importPrefix: *elasticMods
+      constructor: [scan, async_scan]
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  # ================================================================== Messaging, developer, product and identity SaaS
+  - id: twilio-py
+    description: "twilio.rest.Client().messages.create(...), client.verify.v2.services(sid).verifications.create(...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [twilio, twilio.rest, "twilio.rest.*"]
+      constructor: Client
+      callPattern: "**.create|create_async|fetch|fetch_async|list|list_async|stream|update|update_async|delete|delete_async"
+    target:
+      idTemplate: "saas:twilio"
+      label: "Twilio API"
+
+  - id: sendgrid-py
+    description: "SendGridAPIClient(key).send(message) / sg.client.mail.send.post(request_body=...)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [sendgrid, "sendgrid.*"]
+      constructor: SendGridAPIClient
+      callPattern: ["send", "client.**.get|post|put|patch|delete"]
+    target:
+      idTemplate: "saas:sendgrid"
+      label: "SendGrid Mail"

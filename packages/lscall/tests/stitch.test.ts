@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stitch } from "../src/stitcher/stitch.js";
 import { httpId, kafkaId, normalizePath } from "../src/core/canonical.js";
+import type { CallEdge, CallNode } from "../src/core/types.js";
 import type { ExtractResult } from "../src/extractors/types.js";
 
 const loc = (file: string, line: number) => ({ repo: "r", file, line, column: 1 });
@@ -86,5 +87,20 @@ describe("shared route ownership", () => {
     const g = stitch([{ filesScanned: 1, unresolved: [], nodes: [svc("a"), route("a"), route("gw", "openapi.yaml")], edges: [owner("a")] }], opts);
     expect(g.nodesById["http:GET:/"]).toBeDefined();
     expect(g.nodesById["http:GET:/#a"]).toBeUndefined();
+  });
+});
+
+describe("catch-all routes and client calls", () => {
+  const loc = (file: string) => ({ repo: "r", file, line: 1, column: 1 });
+  const run = (file: string) => {
+    const def: CallNode = { id: "http:ANY:/{wildcard}", kind: "route", label: "ANY /{wildcard}", service: "gw", confidence: "exact", locations: [loc(file)] };
+    const call: CallNode = { id: "http:GET:/{param}", kind: "route", label: "GET /{param}", service: "unknown", confidence: "inferred", locations: [] };
+    const e: CallEdge = { id: "service:web|http_call|http:GET:/{param}", source: "service:web", target: "http:GET:/{param}", kind: "http_call", confidence: "inferred", locations: [loc("a.ts")] };
+    const g = stitch([{ nodes: [def, call], edges: [e], filesScanned: 1, unresolved: [] }], { generatedAt: "x", toolVersion: "t" });
+    return Object.values(g.edgesById)[0].target;
+  };
+  it("a manifest prefix does not absorb a client call; a catch-all in code does", () => {
+    expect(run("k8s/ingress.yaml")).toBe("http:GET:/{param}");
+    expect(run("src/server.ts")).toBe("http:ANY:/{wildcard}");
   });
 });

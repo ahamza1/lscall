@@ -1,4 +1,4 @@
-import { edgeId, grpcId, httpId, kafkaId, normalizeMethod, normalizePath, normalizeRouteTemplate, queueId } from "../../core/canonical.js";
+import { edgeId, grpcId, mcpId, httpId, kafkaId, normalizeMethod, normalizePath, normalizeRouteTemplate, queueId } from "../../core/canonical.js";
 import type { CallEdge, CallNode, Confidence } from "../../core/types.js";
 import { serviceNode, type Resolved } from "../ts-shared.js";
 import type { ExtractContext, ExtractResult, Unresolved } from "../types.js";
@@ -31,7 +31,8 @@ export function toHttpTarget(r: Resolved, exprText: string, server = false): Htt
     dropped = true;
   }
   const bare = text.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "");
-  if (!text || (/^\$\{/.test(bare) && !bare.includes("/"))) {
+  // only a query is known (`${uri}&page=2`): the path itself is unresolved
+  if (!text || (dropped && /^[?&#]/.test(text)) || (/^\$\{/.test(bare) && !bare.includes("/"))) {
     return { path: null, confidence: "dynamic", reasons: [`URL is not statically resolvable: ${exprText.slice(0, 80)}`, ...reasons] };
   }
   if (dropped) reasons.push("unresolved base URL prefix ignored");
@@ -146,14 +147,20 @@ export function factsToGraph(ctx: ExtractContext, files: LangFileFacts[]): Extra
     for (const c of f.consumers) message(c, "consumes");
 
     for (const s of f.rpcServers) {
-      const id = grpcId(s.service, s.method);
-      const short = s.service.slice(s.service.lastIndexOf(".") + 1);
-      nodes.push({ id, kind: "rpc", label: `${short}/${s.method}`, service, confidence: "exact", layer: "domain", locations: [s.loc] });
+      const mcp = s.protocol === "mcp";
+      const id = mcp ? mcpId(s.service, s.method) : grpcId(s.service, s.method);
+      const short = mcp ? s.service : s.service.slice(s.service.lastIndexOf(".") + 1);
+      const conf: Confidence = s.method === "<dynamic>" ? "dynamic" : (s.confidence ?? "exact");
+      if (conf === "dynamic") unresolved.push({ file: f.rel, line: s.loc.line, reason: s.reason ?? "RPC name not statically resolvable" });
+      nodes.push({ id, kind: "rpc", label: `${short}/${s.method}`, service, confidence: conf, layer: "domain", locations: [s.loc] });
       nodes.push({ ...serviceNode(service, s.loc), layer: "domain" });
-      edges.push({ id: edgeId(id, "rpc_call", svc), source: id, target: svc, kind: "rpc_call", confidence: "exact", layer: "domain", locations: [s.loc] });
+      const e: CallEdge = { id: edgeId(id, "rpc_call", svc), source: id, target: svc, kind: "rpc_call", confidence: conf, layer: "domain", locations: [s.loc] };
+      if (conf !== "exact" && s.reason) e.ambiguityReason = s.reason;
+      edges.push(e);
     }
 
     for (const c of f.rpcCalls) {
+      if (c.protocol === "mcp") continue; // linked by ts-mcp
       const dynamic = !c.service || !c.method;
       const target = dynamic ? DYNAMIC_GRPC_ID : grpcId(c.service!, c.method!);
       const conf: Confidence = dynamic ? "dynamic" : c.confidence;

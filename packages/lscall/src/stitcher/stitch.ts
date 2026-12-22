@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { CONFIDENCE_RANK, SCHEMA_VERSION, type CallEdge, type CallGraph, type CallNode, type Confidence, type Layer, type SourceLocation } from "../core/types.js";
-import { edgeId, edgeLayer, layerOfId } from "../core/canonical.js";
+import { edgeId, edgeLayer, isDataFile, layerOfId } from "../core/canonical.js";
 import type { ExtractResult } from "../extractors/types.js";
 
 export interface StitchOptions {
@@ -84,6 +84,8 @@ function resolveParamShapes(nodes: Map<string, CallNode>, edges: Map<string, Cal
   for (const id of [...nodes.keys()].sort(cmp)) {
     const n = nodes.get(id)!;
     if (n.kind !== "route" || n.service === "unknown" || !id.startsWith("http:")) continue;
+    // an ingress / gateway prefix (`/orders/{wildcard}` from a manifest) says where traffic goes, not which route exists
+    if (id.includes("{wildcard}") && fromContract(n)) continue;
     const key = routeShape(id);
     const l = defined.get(key);
     if (l) l.push(id);
@@ -120,20 +122,22 @@ function resolveParamShapes(nodes: Map<string, CallNode>, edges: Map<string, Cal
 }
 
 /**
- * Route ids are global (`http:GET:/`), so several services defining the same route used to collapse into
+ * Route ids are global (`http:GET:/`, likewise `trpc:` and `mcp:` ids), so several services defining the same route used to collapse into
  * one node with an arbitrary owner. Each DEFINITION (a route node with a concrete service) of such a route
  * becomes `<id>#<service>`, and its owner edge (route -> service:<owner>) follows. Client calls keep the
  * bare id: their owner cannot be known from the call alone, so those edges are capped at inferred with the
  * reason recorded, and the bare node stays an unowned placeholder (shown as unresolved, not misattributed).
  */
+/** Ids that do not name their service, so two services can define the same one: HTTP routes, tRPC paths, MCP tools. */
+const isScopedOp = (n: CallNode) => (n.kind === "route" && n.id.startsWith("http:")) || (n.kind === "rpc" && /^(?:trpc|mcp):/.test(n.id));
 /** A route node that comes from a contract file (OpenAPI), not from code: it describes, it does not serve. */
-const fromContract = (n: CallNode) => n.locations.length > 0 && n.locations.every((l) => /\.(ya?ml|json)$/i.test(l.file));
+const fromContract = (n: CallNode) => n.locations.length > 0 && n.locations.every((l) => isDataFile(l.file));
 
 function scopeSharedRoutes(results: ExtractResult[]): ExtractResult[] {
   const owners = new Map<string, Set<string>>();
   for (const r of results) {
     for (const n of r.nodes) {
-      if (n.kind !== "route" || n.service === "unknown" || !n.id.startsWith("http:") || fromContract(n)) continue;
+      if (!isScopedOp(n) || n.service === "unknown" || fromContract(n)) continue;
       const set = owners.get(n.id);
       if (set) set.add(n.service);
       else owners.set(n.id, new Set([n.service]));
@@ -145,7 +149,7 @@ function scopeSharedRoutes(results: ExtractResult[]): ExtractResult[] {
   const scoped = (id: string, service: string) => `${id}#${service}`;
   return results.map((r) => {
     const nodes: CallNode[] = r.nodes.map((n) =>
-      shared.has(n.id) && n.kind === "route" && n.service !== "unknown" && !fromContract(n) ? { ...n, id: scoped(n.id, n.service) } : n,
+      shared.has(n.id) && isScopedOp(n) && n.service !== "unknown" && !fromContract(n) ? { ...n, id: scoped(n.id, n.service) } : n,
     );
     const edges: CallEdge[] = r.edges.map((e) => {
       const tm = /^service:(.+)$/.exec(e.target);
@@ -154,7 +158,7 @@ function scopeSharedRoutes(results: ExtractResult[]): ExtractResult[] {
         return { ...e, id: edgeId(src, e.kind, e.target), source: src };
       }
       if (shared.has(e.target)) {
-        const reason = `route ${e.target.replace(/^http:/, "")} is defined by ${shared.get(e.target)!.join(", ")}; the callee cannot be told apart`;
+        const reason = `${e.target.startsWith("http:") ? "route" : "procedure"} ${e.target.replace(/^http:/, "")} is defined by ${shared.get(e.target)!.join(", ")}; the callee cannot be told apart`;
         return { ...e, confidence: e.confidence === "exact" ? "inferred" : e.confidence, ambiguityReason: e.ambiguityReason ?? reason };
       }
       return e;
@@ -170,23 +174,25 @@ export function stitch(inputResults: ExtractResult[], opts: StitchOptions): Call
   let filesScanned = 0;
   let unresolvedCount = 0;
 
+  // A service node is reported once per call: collect its locations and sort them once, not on every merge.
+  const located = new Map<CallNode | CallEdge, SourceLocation[]>();
+  const add = <T extends CallNode | CallEdge>(into: Map<string, T>, x: T, merge: (a: T, b: T) => T) => {
+    const prev = into.get(x.id);
+    const all = (prev && located.get(prev)) ?? [];
+    for (const l of x.locations) all.push(l);
+    const next = prev ? merge(prev, { ...x, locations: [] }) : { ...x, locations: [] };
+    if (prev) located.delete(prev);
+    located.set(next, all);
+    into.set(x.id, next);
+  };
+
   for (const r of results) {
     filesScanned = Math.max(filesScanned, r.filesScanned);
     unresolvedCount += r.unresolved.length;
-    for (const n of r.nodes) {
-      const prev = nodes.get(n.id);
-      nodes.set(n.id, prev ? mergeNode(prev, n) : { ...n, locations: mergeLocations([], n.locations) });
-    }
-    for (const e of r.edges) {
-      const prev = edges.get(e.id);
-      edges.set(
-        e.id,
-        prev
-          ? mergeEdge(prev, e)
-          : { ...e, locations: mergeLocations([], e.locations), resolvedFrom: e.resolvedFrom?.length ? sortedUnique(e.resolvedFrom) : undefined, count: undefined },
-      );
-    }
+    for (const n of r.nodes) add(nodes, n, mergeNode);
+    for (const e of r.edges) add(edges, { ...e, resolvedFrom: e.resolvedFrom?.length ? sortedUnique(e.resolvedFrom) : undefined, count: undefined }, mergeEdge);
   }
+  for (const [x, all] of located) x.locations = mergeLocations([], all);
 
   resolveParamShapes(nodes, edges);
 

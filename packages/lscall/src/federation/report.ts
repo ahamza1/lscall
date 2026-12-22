@@ -49,8 +49,8 @@ export interface FederationReport {
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const sortedUnique = (xs: Iterable<string>) => [...new Set(xs)].sort(cmp);
-const ENDPOINT_PREFIXES = ["http:", "grpc:", "graphql:", "kafka:"];
-const STITCH_PREFIXES = ["http:", "grpc:", "graphql:", "kafka:", "queue:", "db:"];
+const ENDPOINT_PREFIXES = ["http:", "grpc:", "graphql:", "kafka:", "trpc:", "mcp:"];
+const STITCH_PREFIXES = ["http:", "grpc:", "graphql:", "kafka:", "queue:", "db:", "trpc:", "mcp:"];
 
 function edgesOf(g: CallGraph, index: Record<string, string[]> | undefined, id: string, key: "source" | "target"): CallEdge[] {
   const ids = index?.[id];

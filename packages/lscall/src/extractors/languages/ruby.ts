@@ -1,9 +1,18 @@
 import { registerLanguage } from "./registry.js";
 import { named, kwargsRecord, type CallInfo, type SitterFile, type SyntaxNode } from "./sitter.js";
 import { toHttpTarget } from "./semantic.js";
-import type { ArgView, LangBindingFact, LangFileFacts, LanguageExtractInput } from "./index.js";
+import type { LangBindingFact, LangFileFacts, LanguageExtractInput } from "./index.js";
 import { lookupProtoService } from "./proto-index.js";
+import { canonicalSqlName } from "../../core/canonical.js";
 import type { ExtractContext } from "../types.js";
+import { camelize, tableize } from "./ruby-inflect.js";
+import { concat, lexicalScope, LiteralView, ResolvedView, rubyHooks, RubyProject } from "./ruby-project.js";
+import { RubyRoutes } from "./ruby-routes.js";
+import { alternatives, expandFacts, isHot, origins, resolveAll } from "./ruby-rust-values.js";
+import { accessOf, handleOf, isHandle, isSequelDb, mayHandOut, SEQUEL_CONNECT, SEQUEL_VALUE, staysHandle } from "./ruby-handles.js";
+import { readsOther, rubySdkFacts } from "./ruby-sdk.js";
+
+export { pluralize, singularize, tableize, underscore } from "./ruby-inflect.js";
 
 /**
  * Ruby language pack: tree-sitter `ruby` grammar -> LangFileFacts.
@@ -29,19 +38,26 @@ import type { ExtractContext } from "../types.js";
  *             the callPattern grammar has no such characters.
  *             ActiveRecord: a constant naming a model (scan-wide index of `class X < ApplicationRecord`)
  *             binds to module "ActiveRecord", ctorName "Model", ctorArgs [table]; `u = User.find(..)` /
- *             `User.new` / `create` / `find_by` / `first` / `last` give a ctorName "Record" binding.
+ *             `User.new` / `create` / `find_by` / `first` / `last` give a ctorName "Record" binding. The reads of a
+ *             chain with `from(..)` or `find_by_sql(..)` are left out: they do not read the model's table.
+ *
+ *             Mongo collections, Sequel datasets and Pub/Sub topics are bindings of their own: ./ruby-handles.ts.
+ *
+ *             A client is also followed through `attr_reader :client`, `def client; @client ||= X.new; end` and a
+ *             parameter default (`client: X.new`).
+ *
+ * A variable assigned in several branches gives one fact per value it can have, inferred; a client that is one of two
+ * libraries gives the calls of both: ./ruby-rust-values.ts.
  *
  * Semantic facts (-> factsToGraph):
- *   routes     Rails `routes.draw do ... end`: get/post/put/patch/delete/match(via:) (`to:` or
- *              `"p" => "c#a"`), resources (7 REST routes, only:/except:/path:/param:), resource
- *              (singular, 6 routes), nested resources (`/users/:user_id/...`), namespace, scope
- *              (string/symbol or path:), member/collection blocks and `on:`, root. update -> PATCH and PUT.
- *              Sinatra (`get "/x" do`) and Hanami (`get "/x", to: ...`) with namespace/scope prefixes.
+ *   routes     Rails, Sinatra, Grape, Hanami with the prefixes of mounts in other files: ./ruby-routes.ts.
  *   httpCalls  Net::HTTP (`get|get_response|post|post_form(URI(...))`, `Net::HTTP::Get|Post|...new(uri)`,
  *              `Net::HTTP.new|start(host)` instances' get/post/...), Faraday (`Faraday.new(url:)` +
  *              verbs, `Faraday.get`), HTTParty (`HTTParty.get(url)`; classes `include HTTParty` with
  *              `base_uri` + `get('/x')` / `self.class.get`), RestClient (`RestClient.get`,
  *              `RestClient::Request.execute(method:, url:)`), http.rb (`HTTP.get`), Excon, Typhoeus.
+ *              A method given as an argument (`run_request`, `send_request`, `execute(method:)`) that is not known is
+ *              reported as ANY, inferred.
  *              `URI(x)` / `URI.parse(x)` / same-file `uri = URI(...)` are followed.
  *   producers / consumers
  *              Sidekiq: classes `include Sidekiq::Job|Worker` consume queue:sidekiq:<sidekiq_options
@@ -54,7 +70,10 @@ import type { ExtractContext } from "../types.js";
  *              routing `topic :t do`, Racecar `subscribes_to "t"`.
  *              RabbitMQ (Bunny, same ids as amqplib): `ch.topic|fanout|direct|headers|exchange("x")
  *              .publish` -> queue:rabbitmq:<x>; `ch.default_exchange.publish(m, routing_key: k)` ->
- *              queue:rabbitmq:<k>; `ch.queue("q").publish|subscribe|pop`; Sneakers `from_queue "q"`.
+ *              queue:rabbitmq:<k>; `ch.queue|quorum_queue|durable_queue|stream("q").publish|subscribe|pop`,
+ *              `basic_publish`, `basic_consume`, `basic_get`; Sneakers `from_queue "q"`.
+ *              stomp, EventBridge, Karafka producers in consumers: ./ruby-sdk.ts, which also finds raw SQL on
+ *              ActiveRecord models and connections and on Sequel databases.
  *   rpcServers / rpcCalls
  *              grpc gem: `class S < Pkg::Svc::Service` (methods that are rpcs of Svc, snake_case ->
  *              CamelCase) and `stub = Pkg::Svc::Stub.new(...)` then `stub.say_hello(req)`.
@@ -62,73 +81,26 @@ import type { ExtractContext } from "../types.js";
 
 type Resolved = ReturnType<SitterFile["resolve"]>;
 type Binding = LangBindingFact;
+interface Reached {
+  binding: Binding;
+  path: string[];
+  root: string;
+}
 interface CallParts {
   method: string;
   args: SyntaxNode[];
   kwargs: Map<string, SyntaxNode>;
 }
 
+const PG_MODULE = /^PG(?:::Connection)?$/;
+const PG_CONNECT = /^(?:connect|open|async_connect)$/;
+/** Module functions other than `new` that return a client. */
+const connects = (module: string, method: string) => (PG_MODULE.test(module) && PG_CONNECT.test(method)) || (module === "Sequel" && SEQUEL_CONNECT.test(method));
 const HTTP_VERBS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
 const SCOPE_TYPES = new Set(["method", "singleton_method", "class", "module", "singleton_class", "do_block", "block", "lambda"]);
 const CLASS_TYPES = new Set(["class", "module", "singleton_class"]);
 const isConst = (s: string) => /^[A-Z]/.test(s);
 const stripBang = (s: string) => s.replace(/[!?]$/, "");
-
-// ------------------------------------------------------------------ Rails inflection (simple)
-
-const IRREGULAR: Record<string, string> = { person: "people", man: "men", woman: "women", child: "children", mouse: "mice", goose: "geese", tooth: "teeth", foot: "feet", ox: "oxen", move: "moves", sex: "sexes", zombie: "zombies" };
-const UNCOUNTABLE = new Set(["equipment", "information", "rice", "money", "species", "series", "fish", "sheep", "jeans", "police", "news", "data", "metadata"]);
-
-/** Rails-like pluralize of a lowercase word (common rules only). */
-export function pluralize(w: string): string {
-  if (UNCOUNTABLE.has(w)) return w;
-  if (IRREGULAR[w]) return IRREGULAR[w];
-  if (/(?:quiz)$/.test(w)) return w + "zes";
-  if (/(?:matr|vert|ind)(?:ix|ex)$/.test(w)) return w.replace(/(?:ix|ex)$/, "ices");
-  if (/(?:[^aeiouy]|qu)y$/.test(w)) return w.slice(0, -1) + "ies";
-  if (/(?:x|ch|ss|sh|z)$/.test(w)) return w + "es";
-  if (/(?:octop|vir)us$/.test(w)) return w.slice(0, -2) + "i";
-  if (/(?:alias|status|bus)$/.test(w)) return w + "es";
-  if (/(?:[^f])fe$/.test(w)) return w.slice(0, -2) + "ves";
-  if (/(?:[lr])f$/.test(w)) return w.slice(0, -1) + "ves";
-  if (/(?:tomat|potat|her|ech)o$/.test(w)) return w + "es";
-  if (/(?:[ti])um$/.test(w)) return w.slice(0, -2) + "a";
-  if (/sis$/.test(w)) return w.slice(0, -2) + "es";
-  if (/s$/.test(w)) return w;
-  return w + "s";
-}
-
-/** Rails-like singularize of a lowercase word (common rules only). */
-export function singularize(w: string): string {
-  if (UNCOUNTABLE.has(w)) return w;
-  for (const [s, p] of Object.entries(IRREGULAR)) if (p === w) return s;
-  if (/(?:[^aeiouy]|qu)ies$/.test(w)) return w.slice(0, -3) + "y";
-  if (/(?:x|ch|ss|sh|z|alias|status|bus)es$/.test(w)) return w.slice(0, -2);
-  if (/(?:[lr])ves$/.test(w)) return w.slice(0, -3) + "f";
-  if (/ves$/.test(w)) return w.slice(0, -3) + "fe";
-  if (/ss$/.test(w) || /us$/.test(w) || /is$/.test(w)) return w;
-  if (/s$/.test(w)) return w.slice(0, -1);
-  return w;
-}
-
-/** `LineItem` -> `line_item`. */
-export function underscore(s: string): string {
-  return s
-    .replace(/::/g, "/")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
-    .replace(/([a-z\d])([A-Z])/g, "$1_$2")
-    .toLowerCase();
-}
-
-/** Rails `tableize` of a (last-segment) class name: `LineItem` -> `line_items`. */
-export function tableize(cls: string): string {
-  const u = underscore(cls.split("::").pop() ?? cls);
-  const parts = u.split("_");
-  parts[parts.length - 1] = pluralize(parts[parts.length - 1]);
-  return parts.join("_");
-}
-
-const camelize = (snake: string) => snake.split("_").filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join("");
 
 // ------------------------------------------------------------------ scan-wide index (models, jobs)
 
@@ -136,6 +108,10 @@ interface ModelInfo {
   table: string;
   /** true when table_name was set explicitly. */
   explicit: boolean;
+  /** How table_name was resolved when it is no literal. */
+  note?: string;
+  /** Why table_name is not known. */
+  problem?: string;
 }
 interface JobInfo {
   system: "sidekiq" | "activejob";
@@ -147,6 +123,10 @@ interface JobInfo {
 interface RubyIndex {
   models: Map<string, ModelInfo>;
   jobs: Map<string, JobInfo>;
+  /** Abstract classes models inherit from. */
+  bases: Set<string>;
+  /** `<service> <NAME>` of constants that hold a Sequel database wherever the service assigns them. */
+  sequel: Set<string>;
 }
 const indexCache = new WeakMap<ExtractContext, RubyIndex>();
 
@@ -156,11 +136,12 @@ const QUEUE_LIT = String.raw`(?::(\w+)|["']([\w.:-]+)["'])`;
  * Regex index over every `.rb` file of the scan (class-level facts other files need): ActiveRecord
  * models (incl. STI subclasses of models, abstract classes excluded) and Sidekiq / ActiveJob job queues.
  */
-function rubyIndex(ctx: ExtractContext): RubyIndex {
+function rubyIndex(ctx: ExtractContext, project: RubyProject): RubyIndex {
   let idx = indexCache.get(ctx);
   if (idx) return idx;
-  idx = { models: new Map(), jobs: new Map() };
+  idx = { models: new Map(), jobs: new Map(), bases: new Set(), sequel: new Set() };
   const classes: { name: string; sup?: string; body: string; file: string }[] = [];
+  const notSequel = new Set<string>();
   for (const abs of ctx.files) {
     if (!abs.endsWith(".rb")) continue;
     let text: string;
@@ -169,6 +150,7 @@ function rubyIndex(ctx: ExtractContext): RubyIndex {
     } catch {
       continue;
     }
+    if (/\bSequel\b/.test(text)) for (const m of text.matchAll(/^[ \t]*([A-Z]\w*)[ \t]*(?:\|\|)?=[ \t]*(\S.*)$/gm)) if (SEQUEL_VALUE.test(m[2])) idx.sequel.add(`${ctx.serviceOf(abs)} ${m[1]}`);
     const re = /^[ \t]*class[ \t]+([A-Z][\w:]*)(?:[ \t]*<[ \t]*([A-Z][\w:]*))?/gm;
     const hits = [...text.matchAll(re)];
     hits.forEach((m, i) => {
@@ -176,8 +158,25 @@ function rubyIndex(ctx: ExtractContext): RubyIndex {
       classes.push({ name: m[1].split("::").pop()!, sup: m[2], body: text.slice(m.index!, end), file: abs });
     });
   }
+  if (idx.sequel.size) {
+    for (const abs of ctx.files) {
+      if (!abs.endsWith(".rb")) continue;
+      for (const m of project.text(abs).matchAll(/^[ \t]*([A-Z]\w*)[ \t]*(?:\|\|)?=[ \t]*([^\s=~>].*)$/gm)) if (!SEQUEL_VALUE.test(m[2])) notSequel.add(`${ctx.serviceOf(abs)} ${m[1]}`);
+    }
+    for (const k of notSequel) idx.sequel.delete(k);
+  }
+  /** `self.table_name = "sales.orders"`: a literal, a constant, or not known. */
+  const ownTable = (c: { name: string; body: string; file: string }): ModelInfo | undefined => {
+    if (!/\bself\.table_name\s*=[^=~]/.test(c.body)) return undefined;
+    const f = project.file(c.file);
+    const at = (f?.nodesOfType("assignment") ?? []).find((n) => n.childForFieldName("left")?.text === "self.table_name" && lexicalScope(n).pop() === c.name);
+    const value = at?.childForFieldName("right");
+    if (!f || !value) return undefined;
+    const r = f.resolve(value);
+    if (r.problems.length || !r.text) return { table: "", explicit: true, problem: `table_name of ${c.name} not statically resolvable: ${value.text.slice(0, 60)}` };
+    return { table: canonicalSqlName(r.text), explicit: true, ...(r.notes.length ? { note: r.notes.join("; ") } : {}) };
+  };
   const AR_BASES = /^(?:::)?(?:ApplicationRecord|ActiveRecord::Base|PrimaryRecord|\w+Record)$/;
-  const modelBases = new Set<string>();
   for (let changed = true, guard = 0; changed && guard < 10; guard++) {
     changed = false;
     for (const c of classes) {
@@ -187,15 +186,13 @@ function rubyIndex(ctx: ExtractContext): RubyIndex {
       const isBase = AR_BASES.test(c.sup) && !/self\.abstract_class\s*=\s*true/.test(c.body) && c.name !== "ApplicationRecord";
       if (!isBase && !parent) continue;
       if (/self\.abstract_class\s*=\s*true/.test(c.body)) {
-        modelBases.add(c.name);
+        idx.bases.add(c.name);
         continue;
       }
-      const tn = /self\.table_name\s*=\s*["'](\w+(?:\.\w+)?)["']/.exec(c.body);
-      idx.models.set(c.name, tn ? { table: tn[1].toLowerCase(), explicit: true } : parent ? parent : { table: tableize(c.name), explicit: false });
+      idx.models.set(c.name, ownTable(c) ?? parent ?? { table: tableize(c.name), explicit: false });
       changed = true;
     }
   }
-  void modelBases;
   for (const c of classes) {
     const sidekiq = /\binclude\s+(?:::)?Sidekiq::(?:Job|Worker)\b/.test(c.body);
     const aj = !!c.sup && /^(?:::)?(?:ApplicationJob|ActiveJob::Base)$/.test(c.sup);
@@ -215,51 +212,14 @@ function rubyIndex(ctx: ExtractContext): RubyIndex {
   return idx;
 }
 
-// ------------------------------------------------------------------ synthetic ArgView
+const tableView = (model: string, m: ModelInfo) => new LiteralView(m.table, m.explicit ? m.note : `Rails table name convention (${model} -> ${m.table})`, m.problem);
 
-/** ArgView over a computed string (convention-derived table names). `note` makes it inferred. */
-class LiteralView implements ArgView {
-  constructor(
-    private readonly value: string,
-    private readonly note?: string,
-  ) {}
-  get text(): string {
-    return JSON.stringify(this.value);
-  }
-  get bareText(): string {
-    return this.text;
-  }
-  isStringLike(): boolean {
-    return true;
-  }
-  resolveString(): Resolved {
-    return { text: this.value, notes: this.note ? [this.note] : [], problems: [], evidence: [] };
-  }
-  envName(): undefined {
-    return undefined;
-  }
-  prop(): "opaque" {
-    return "opaque";
-  }
-  asNew(): undefined {
-    return undefined;
-  }
-  keyword(): undefined {
-    return undefined;
-  }
-}
-
-function concat(a: Resolved, b: Resolved): Resolved {
-  let text = a.text + b.text;
-  if (a.text && b.text && !a.text.endsWith("/") && !b.text.startsWith("/") && !b.text.startsWith("?")) text = `${a.text}/${b.text}`;
-  return { text, notes: [...a.notes, ...b.notes], problems: [...a.problems, ...b.problems], evidence: [...(a.evidence ?? []), ...(b.evidence ?? [])] };
-}
-const lit = (text: string): Resolved => ({ text, notes: [], problems: [], evidence: [] });
 const isAbsUrl = (s: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(s);
 
 // ------------------------------------------------------------------ extractor
 
-function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): LangFileFacts {
+function extractRuby({ file, tree, abs, rel, service, ctx }: LanguageExtractInput): LangFileFacts {
+  const project = RubyProject.of(ctx, tree); // rubyHooks looks it up
   const facts: LangFileFacts = {
     file: abs,
     rel,
@@ -276,7 +236,7 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     rpcServers: [],
     rpcCalls: [],
   };
-  const idx = rubyIndex(ctx);
+  const idx = rubyIndex(ctx, project);
   const src = file.source;
 
   // ------------------------------------------------------------ scopes & bindings
@@ -294,13 +254,26 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     if (!m) scopes.set(scope.id, (m = new Map()));
     m.set(name, b);
   };
-  const lookup = (name: string, at: SyntaxNode): Binding | undefined => {
+  /** Binding made from an initializer expression, by node: tells which clients a variable can hold at a use. */
+  const madeFrom = new Map<number, Binding>();
+  const lookupAll = (name: string, at: SyntaxNode): Binding[] => {
+    if (/^[@$a-z_]/.test(name) && at.text === name && isHot(file, at)) {
+      const from = (alternatives(file, at) ?? []).flatMap((v) => (v.length === 1 && v[0] ? [madeFrom.get(v[0].id)] : [])).filter((b): b is Binding => !!b);
+      if (from.length) return [...new Set(from)];
+    }
+    const b = lookupLast(name, at);
+    return b ? [b] : [];
+  };
+  const lookup = (name: string, at: SyntaxNode): Binding | undefined => lookupAll(name, at)[0];
+  const lookupLast = (name: string, at: SyntaxNode): Binding | undefined => {
     for (let p: SyntaxNode | null = at; p; p = p.parent) {
       const m = scopes.get(p.id);
       if (m && m.has(name)) return m.get(name) ?? undefined;
     }
     return undefined;
   };
+  /** Names read through `attr_reader` / `attr_accessor`: `client` is `@client`. */
+  const attrs = new Set([...src.matchAll(/^[ \t]*attr_(?:reader|accessor)\b(.*)$/gm)].flatMap((m) => [...m[1].matchAll(/:(\w+)/g)].map((x) => x[1])));
   const partsOf = (c: CallInfo): CallParts => ({
     method: c.chain?.path[c.chain.path.length - 1] ?? c.chain?.root ?? "",
     args: c.args,
@@ -315,28 +288,52 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     const last = path.split("::").pop()!;
     const model = idx.models.get(last);
     if (model && !/^(?:ActiveRecord|ApplicationRecord)$/.test(path)) {
-      const view = new LiteralView(model.table, model.explicit ? undefined : `Rails table name convention (${last} -> ${model.table})`);
+      const view = tableView(last, model);
       b = { name: path, module: "ActiveRecord", importedName: last, ctorName: "Model", ctorArgs: [view], origin: "import" };
-    } else b = { name: path, module: path, importedName: last, ctorArgs: [], origin: "import" };
+    } else if (idx.sequel.has(`${service} ${last}`)) b = { name: path, module: "Sequel", importedName: "Sequel", ctorName: "connect", ctorArgs: [], origin: "factory" };
+    else b = { name: path, module: path, importedName: last, ctorArgs: [], origin: "import" };
     constBindings.set(path, b);
     return b;
+  };
+  const isRecordClass = (name: string) => {
+    const n = name.replace(/^::/, "");
+    return n === "ActiveRecord::Base" || n === "ApplicationRecord" || idx.models.has(n.split("::").pop()!) || idx.bases.has(n.split("::").pop()!);
   };
   const isModel = (b: Binding | undefined) => !!b && b.module === "ActiveRecord" && b.ctorName === "Model";
 
   /** Resolve a chain to its binding: leading constant segments form the implicit import. */
-  const resolveChain = (expr: SyntaxNode): { binding: Binding; path: string[]; root: string } | undefined => {
+  const resolveChain = (expr: SyntaxNode) => resolveChains(expr)[0] as Reached | undefined;
+  const resolveChains = (expr: SyntaxNode): Reached[] => {
+    // the outermost link that hands out a resource object: `client[:users].find(..)`
+    const after: string[] = [];
+    for (let n = file.unwrap(expr), a = accessOf(file, n); a; n = file.unwrap(a.receiver), a = accessOf(file, n)) {
+      const { method, receiver, args } = a;
+      if (args.length && mayHandOut(method)) {
+        const from = resolveChains(receiver);
+        const all = from.flatMap((h) => handleOf(file, { ...h, via: viaOf.get(h.binding)?.method }, method, args, n.text) ?? []);
+        if (all.length) return staysHandle(all[0], after.slice(0, -1)) ? all.map((binding, i) => ({ binding, path: after, root: i ? `${binding.name}~${i}` : binding.name })) : [];
+        // the links further in were tried by that call; an element of anything else is not followed
+        return from.flatMap((h) => {
+          const path = [...h.path, stripBang(method), ...after];
+          return (method === "[]" && !isHandle(h.binding)) || !staysHandle(h.binding, path.slice(0, -1)) ? [] : [{ ...h, path }];
+        });
+      }
+      after.unshift(stripBang(method));
+    }
     const ch = file.chain(expr);
-    if (!ch) return undefined;
+    if (!ch) return [];
     const segs = [ch.root, ...ch.path];
     if (isConst(ch.root.replace(/^::/, ""))) {
       let k = 1;
       while (k < segs.length && isConst(segs[k])) k++;
       const name = segs.slice(0, k).join("::").replace(/^::/, "");
       const b = lookup(name, ch.rootNode) ?? constBinding(name);
-      return { binding: b, path: segs.slice(k), root: name };
+      return [{ binding: b, path: segs.slice(k), root: name }];
     }
-    const b = lookup(ch.root, ch.rootNode);
-    return b ? { binding: b, path: ch.path, root: ch.root } : undefined;
+    const all = lookupAll(ch.root, ch.rootNode);
+    const own = !all.length && attrs.has(ch.root) ? lookup(`@${ch.root}`, ch.rootNode) : undefined;
+    // the calls on each client are chains of their own for the rule matcher
+    return (own ? [own] : all).map((binding, i) => ({ binding, path: ch.path, root: i ? `${ch.root}~${i}` : ch.root }));
   };
 
   const RECORD_FACTORIES = new Set(["new", "find", "find_by", "create", "first", "last", "find_or_create_by", "find_or_initialize_by", "build", "take", "sole", "find_sole_by"]);
@@ -344,13 +341,20 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
   /** Binding produced by an initializer expression. */
   const analyzeInit = (name: string, init: SyntaxNode): Binding | undefined => {
     const e = file.unwrap(init);
+    if (e.type === "element_reference") {
+      const r = resolveChain(e);
+      return r && !r.path.length ? { ...r.binding, name } : undefined;
+    }
     if (e.type === "call") {
       const c = file.call(e);
-      if (!c?.chain) return undefined;
+      if (!c) return undefined;
       const r = resolveChain(e);
       if (!r) return undefined;
       const src = r.binding;
+      if (!r.path.length && src.origin === "factory" && accessOf(file, e)) return { ...src, name };
+      if (!staysHandle(src, r.path)) return undefined;
       if (isModel(src)) {
+        if (r.path.length === 1 && r.path[0] === "connection") return { name, module: "ActiveRecord::Base", importedName: "Base", ctorName: "connection", ctorArgs: [], origin: "factory" };
         if (r.path.length === 1 && RECORD_FACTORIES.has(stripBang(r.path[0]))) return { name, module: "ActiveRecord", importedName: src.importedName, ctorName: "Record", ctorArgs: src.ctorArgs, origin: "derived" };
         return undefined;
       }
@@ -394,13 +398,15 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     if (!kind) return;
     const name = target.text;
     const scope = scopeNode(target, kind);
-    const b = analyzeInit(name, init);
-    if (!b) {
-      setScoped(scope, name, null);
-      return;
+    let last: Binding | null = null;
+    for (const o of origins(file, init)) {
+      const b = analyzeInit(name, o.node);
+      if (!b) continue;
+      madeFrom.set(o.node.id, b);
+      facts.bindings.push(b);
+      last = b;
     }
-    setScoped(scope, name, b);
-    facts.bindings.push(b);
+    setScoped(scope, name, last);
   };
 
   // pass 1: imports, assignments, block parameters (document order)
@@ -413,6 +419,14 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
         if (l && r) bindTarget(l, r);
         return;
       }
+      case "optional_parameter":
+      case "keyword_parameter": {
+        // `def initialize(client: Twilio::REST::Client.new)`
+        const nm = n.childForFieldName("name");
+        const v = n.childForFieldName("value");
+        if (nm && v) bindTarget(nm, v);
+        return;
+      }
       case "call": {
         const m = n.childForFieldName("method")?.text;
         if (!n.childForFieldName("receiver") && (m === "require" || m === "require_relative")) {
@@ -423,8 +437,20 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
         }
         // `Net::HTTP.start(host) do |http|`, `Faraday.new(url) do |f|`: first block param ~ factory binding
         const blk = n.childForFieldName("block");
-        if (!blk || !m || !/^(?:start|new|open)$/.test(m)) return;
+        if (blk && m === "with_connection" && /^(?:::)?[A-Z]\w*(?:::\w+)*(?:\.connection_pool)?$/.test(n.childForFieldName("receiver")?.text ?? "")) {
+          const p = named(blk.childForFieldName("parameters"))[0];
+          if (p?.type === "identifier" && isRecordClass(n.childForFieldName("receiver")!.text.replace(/\..*$/, ""))) setScoped(blk, p.text, { name: p.text, module: "ActiveRecord::Base", importedName: "Base", ctorName: "connection", ctorArgs: [], origin: "factory" });
+          return;
+        }
+        if (!blk || !m || !/^(?:start|new|open|connect|transaction)$/.test(m)) return;
         const r = resolveChain(n);
+        const p0 = named(blk.childForFieldName("parameters"))[0];
+        if (r && m === "transaction") {
+          // `conn.transaction { |c| c.exec(..) }` hands out the connection itself
+          if (/^PG(?:::|$)/.test(r.binding.module) && p0?.type === "identifier") setScoped(blk, p0.text, { ...r.binding, name: p0.text });
+          return;
+        }
+        if (m === "connect" && !connects(r?.binding.module ?? "", m)) return;
         if (!r || r.binding.origin !== "import" || isModel(r.binding) || r.path.length !== 1) return;
         const p = named(blk.childForFieldName("parameters"))[0];
         if (p?.type !== "identifier") return;
@@ -438,54 +464,75 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     }
   });
 
+  // `def client; @client ||= X.new; end`: calls on `client` are calls on that value
+  for (const n of file.nodesOfType(["method", "singleton_method"])) {
+    const name = n.childForFieldName("name")?.text;
+    const body = n.childForFieldName("body");
+    const st = body?.type === "body_statement" ? named(body) : body ? [body] : [];
+    if (!name || st.length !== 1 || n.childForFieldName("parameters")) continue;
+    const value = /^(?:assignment|operator_assignment)$/.test(st[0].type) ? st[0].childForFieldName("right") : st[0];
+    const b = value ? analyzeInit(name, value) : undefined;
+    if (b && b.origin === "factory") setScoped(scopeNode(n, "class"), name, b);
+  }
+
   // pass 2: call facts + creations
   const callNodes = file.nodesOfType("call");
-  const resolved = new Map<number, { info: CallInfo; binding: Binding; path: string[]; root: string }>();
+  const resolved = new Map<number, ({ info: CallInfo } & Reached)[]>();
   const inlineFactories = new Map<number, Binding>();
   for (const n of callNodes) {
     const info = file.call(n);
-    if (!info?.chain) continue;
-    let r = resolveChain(n);
-    if (!r) continue;
-    // `Const.new(...).m(...)`: the call continues on an inline factory binding
-    const ni = r.binding.origin === "import" && !isModel(r.binding) ? r.path.indexOf("new") : -1;
-    if (ni >= 0 && ni < r.path.length - 1) {
-      let inner: SyntaxNode | null = n;
-      for (let k = r.path.length - 1; k > ni && inner; k--) inner = inner.childForFieldName("receiver");
-      const ic = inner && inner.type === "call" ? file.call(inner) : undefined;
-      if (ic) {
-        let b = inlineFactories.get(inner!.id);
-        if (!b) {
-          b = { name: inner!.text.slice(0, 60), module: r.binding.module, importedName: r.binding.importedName, ctorName: r.binding.importedName, ctorArgs: ic.args.map((a) => file.view(a)), ...(ic.kwargs.length ? { ctorKwargs: kwargsRecord(file, ic) } : {}), origin: "factory" };
-          ctorOf.set(b, partsOf(ic));
-          inlineFactories.set(inner!.id, b);
-        }
-        r = { binding: b, path: r.path.slice(ni + 1), root: r.root };
+    if (!info) continue;
+    const reached = resolveChains(n);
+    for (let [i, r] of reached.entries()) {
+      const names = reached.length > 1 ? r.binding.ctorArgs[0] : undefined;
+      const picked = !!names && isHandle(r.binding);
+      if (picked) {
+        // `t = x ? ps.topic("a") : ps.topic("b")`: one resource per branch
+        const v = names.resolveString(ctx);
+        r = { ...r, binding: { ...r.binding, ctorArgs: [new ResolvedView(names.text, { ...v, notes: [...v.notes, `one of ${reached.length} values of ${r.root.replace(/~\d+$/, "")}`] })] } };
       }
-    }
-    resolved.set(n.id, { info, ...r });
-    const path = r.path.map(stripBang);
-    facts.calls.push({
-      root: r.root,
-      binding: r.binding,
-      calleePath: path,
-      args: info.args.map((a) => file.view(a)),
-      ...(info.kwargs.length ? { kwargs: kwargsRecord(file, info) } : {}),
-      isNew: info.isNew,
-      loc: file.loc(n),
-    });
-    if (r.binding.origin === "import" && !isModel(r.binding) && path.length) {
-      const b = r.binding;
-      const last = path[path.length - 1];
-      facts.creations.push({
-        module: b.module,
-        importedName: b.importedName,
-        ctorName: last === "new" ? b.importedName : last,
+      // `Const.new(...).m(...)`: the call continues on an inline factory binding
+      const ni = r.binding.origin === "import" && !isModel(r.binding) ? r.path.findIndex((s) => s === "new" || connects(r.binding.module, s)) : -1;
+      if (ni >= 0 && ni < r.path.length - 1) {
+        let inner: SyntaxNode | null = n;
+        for (let k = r.path.length - 1; k > ni && inner; k--) inner = inner.childForFieldName("receiver");
+        const ic = inner && inner.type === "call" ? file.call(inner) : undefined;
+        if (ic) {
+          let b = inlineFactories.get(inner!.id);
+          if (!b) {
+            b = { name: inner!.text.slice(0, 60), module: r.binding.module, importedName: r.binding.importedName, ctorName: r.binding.importedName, ctorArgs: ic.args.map((a) => file.view(a)), ...(ic.kwargs.length ? { ctorKwargs: kwargsRecord(file, ic) } : {}), origin: "factory" };
+            ctorOf.set(b, partsOf(ic));
+            inlineFactories.set(inner!.id, b);
+          }
+          r = { binding: b, path: r.path.slice(ni + 1), root: r.root };
+        }
+      }
+      resolved.set(n.id, [...(resolved.get(n.id) ?? []), { info, ...r }]);
+      const path = r.path.map(stripBang);
+      if (isModel(r.binding) && readsOther(file, n)) continue;
+      facts.calls.push({
+        root: r.root,
+        binding: r.binding,
+        calleePath: path,
         args: info.args.map((a) => file.view(a)),
         ...(info.kwargs.length ? { kwargs: kwargsRecord(file, info) } : {}),
-        isNew: last === "new",
-        loc: file.loc(n),
+        isNew: info.isNew,
+        // the rule matcher keeps one edge per place
+        loc: picked ? { ...file.loc(n), column: file.loc(n).column + i } : file.loc(n),
       });
+      if (r.binding.origin === "import" && !isModel(r.binding) && path.length) {
+        const b = r.binding;
+        const last = path[path.length - 1];
+        facts.creations.push({
+          module: b.module,
+          importedName: b.importedName,
+          ctorName: last === "new" ? b.importedName : last,
+          args: info.args.map((a) => file.view(a)),
+          ...(info.kwargs.length ? { kwargs: kwargsRecord(file, info) } : {}),
+          isNew: last === "new",
+          loc: file.loc(n),
+        });
+      }
     }
   }
 
@@ -496,8 +543,7 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     if (!name || !m) continue;
     const sup = cls.childForFieldName("superclass");
     if (!sup) continue;
-    const view = new LiteralView(m.table, m.explicit ? undefined : `Rails table name convention (${name} -> ${m.table})`);
-    facts.creations.push({ module: "ActiveRecord", importedName: name, ctorName: "Model", args: [view], isNew: false, loc: file.loc(cls) });
+    facts.creations.push({ module: "ActiveRecord", importedName: name, ctorName: "Model", args: [tableView(name, m)], isNew: false, loc: file.loc(cls) });
   }
   if (/(?:^|\/)db\/(?:schema\.rb$|migrate\/)/.test(rel) || /ActiveRecord::(?:Schema|Migration)/.test(src)) {
     for (const n of callNodes) {
@@ -507,11 +553,9 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
       facts.creations.push({ module: "ActiveRecord::Schema", importedName: "create_table", ctorName: "create_table", args: [file.view(a)], isNew: false, loc: file.loc(n) });
     }
   }
-  facts.creations.sort((a, b) => a.loc.line - b.loc.line || a.loc.column - b.loc.column);
 
   // ------------------------------------------------------------ helpers for semantics
-  const valueOf = (node: SyntaxNode) => {
-    const r = file.resolve(node);
+  const valueOf = (node: SyntaxNode, r: Resolved) => {
     const dyn = r.problems.length > 0 || r.text.includes("${") || r.text === "";
     const reasons = [...r.notes, ...r.problems];
     return {
@@ -526,8 +570,10 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
       facts[kind].push({ system, topic: null, confidence: "dynamic", reason: `${system} topic argument missing`, loc: file.loc(at), framework });
       return;
     }
-    const v = valueOf(node);
-    facts[kind].push({ system, topic: v.topic, confidence: v.confidence, reason: v.reason, evidence: v.evidence, loc: file.loc(at), framework });
+    for (const r of resolveAll(file, [node], () => file.resolve(node))) {
+      const v = valueOf(node, r);
+      facts[kind].push({ system, topic: v.topic, confidence: v.confidence, reason: v.reason, evidence: v.evidence, loc: file.loc(at), framework });
+    }
   };
   const kw = (c: CallInfo, name: string) => c.kwargs.find(([k]) => k === name)?.[1];
   const methodOf = (n: SyntaxNode) => n.childForFieldName("method")?.text ?? "";
@@ -555,17 +601,33 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
         const recv = u.childForFieldName("receiver");
         if (recv && !c?.args.length && /^(?:path|request_uri|to_s)$/.test(methodOf(u))) return resolveUrl(recv, depth + 1);
       }
-      if (u.type === "identifier") {
-        const init = file.constNode(u.text);
-        if (init && file.unwrap(init).type === "call") {
-          const r = resolveUrl(init, depth + 1);
+      if (u.type === "identifier" || u.type === "instance_variable") {
+        const from = origins(file, u);
+        if (from.length === 1 && from[0].node.id !== u.id && file.unwrap(from[0].node).type === "call") {
+          const r = resolveUrl(from[0].node, depth + 1);
           if (r.problems.length === 0) return { ...r, notes: [`const ${u.text}`, ...r.notes] };
         }
       }
     }
     return file.resolve(node);
   };
-  const httpCall = (method: string, urlNode: SyntaxNode | undefined, at: SyntaxNode, framework: string, base?: Resolved) => {
+  /** Request with a method given as an argument: one per value it can have, ANY for one that is not known. */
+  const httpRequest = (methodNode: SyntaxNode | undefined, urlNode: SyntaxNode | undefined, at: SyntaxNode, framework: string, baseNode?: SyntaxNode) => {
+    for (const r of methodNode ? resolveAll(file, [methodNode], () => file.resolve(methodNode)) : [undefined]) {
+      const known = !!r && !r.problems.length && /^[A-Za-z]+$/.test(r.text);
+      const from = facts.httpCalls.length;
+      httpCall(known ? r.text.toUpperCase() : "ANY", urlNode, at, framework, baseNode);
+      const why = known ? r.notes : [`HTTP method not statically resolvable${methodNode ? `: ${methodNode.text.slice(0, 60)}` : ""}`];
+      if (!why.length) continue;
+      for (const h of facts.httpCalls.slice(from)) {
+        h.reason = [h.reason, ...why].filter(Boolean).join("; ");
+        if (h.confidence === "exact") h.confidence = "inferred";
+      }
+    }
+  };
+  const httpCall = (method: string, urlNode: SyntaxNode | undefined, at: SyntaxNode, framework: string, baseNode?: SyntaxNode) => {
+    const baseOf = () => (baseNode ? resolveUrl(baseNode) : undefined);
+    const base = baseNode && !urlNode ? baseOf() : undefined;
     if (!urlNode) {
       if (base && base.text) {
         const t = toHttpTarget(base, base.text);
@@ -575,180 +637,23 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
       facts.httpCalls.push({ method, path: null, confidence: "dynamic", reason: `${framework}: request without URL`, loc: file.loc(at), framework });
       return;
     }
-    const ur = resolveUrl(urlNode);
-    const full = base && !isAbsUrl(ur.text) ? concat(base, ur) : ur;
-    const t = toHttpTarget(full, urlNode.text);
-    facts.httpCalls.push({ method, path: t.path, confidence: t.confidence, reason: t.reasons.join("; ") || undefined, evidence: full.evidence?.length ? full.evidence : undefined, loc: file.loc(at), framework });
+    const url = () => {
+      const ur = resolveUrl(urlNode);
+      const before = isAbsUrl(ur.text) ? undefined : baseOf();
+      return before ? concat(before, ur) : ur;
+    };
+    for (const full of resolveAll(file, baseNode ? [baseNode, urlNode] : [urlNode], url)) {
+      const t = toHttpTarget(full, urlNode.text);
+      facts.httpCalls.push({ method, path: t.path, confidence: t.confidence, reason: t.reasons.join("; ") || undefined, evidence: full.evidence?.length ? full.evidence : undefined, loc: file.loc(at), framework });
+    }
   };
   const handledHttp = new Set<number>();
 
-  // ------------------------------------------------------------ Rails routes
-  const routeAt = (method: string, r: Resolved, at: SyntaxNode, framework: string, srcText: string, handler?: string) => {
-    const rr = r.text === "" ? { ...r, text: "/" } : r;
-    const t = toHttpTarget(rr, srcText, true);
-    facts.routes.push({ method, path: t.path, confidence: t.confidence, reason: t.reasons.join("; ") || undefined, evidence: rr.evidence?.length ? rr.evidence : undefined, loc: file.loc(at), framework, ...(handler ? { handler } : {}) });
-  };
-  const segOf = (node: SyntaxNode): Resolved => file.resolve(node);
-  const join = (a: Resolved, b: Resolved | string) => concat(a, typeof b === "string" ? lit(b) : b);
-  const ROUTE_OPTS = new Set(["to", "as", "via", "on", "constraints", "defaults", "controller", "action", "format", "path", "module", "only", "except", "param", "shallow", "concerns", "anchor", "shallow_path", "shallow_prefix", "path_names"]);
-  interface RCtx {
-    prefix: Resolved;
-    member?: Resolved;
-    collection?: Resolved;
-    /** Controller modules from `namespace` / `scope module:` (`["api", "v1"]`). */
-    modules: string[];
-    /** Controller path of the enclosing resources block (`users`), for member/collection/nested verbs. */
-    controller?: string;
-  }
-  /** Rails handler name: (`api`, `v1`) + `users` + `index` -> `Api::V1::UsersController#index`. */
-  const handlerOf = (modules: string[], controller: string | undefined, action: string | undefined): string | undefined => {
-    if (!controller || !action || !/^[\w/]+$/.test(controller) || !/^\w+$/.test(action)) return undefined;
-    return [...modules, ...controller.split("/")].map(camelize).join("::") + "Controller#" + action;
-  };
-  /** `to: "c#a"` / `"p" => "c#a"` -> [controller, action]. */
-  const target = (v: SyntaxNode | undefined): [string, string] | undefined => {
-    const s = v ? file.stringLiteral(v) : undefined;
-    const m = s ? /^([\w/]+)#(\w+)$/.exec(s) : null;
-    return m ? [m[1], m[2]] : undefined;
-  };
-  const routeStatements = (body: SyntaxNode | undefined, rc: RCtx) => {
-    for (const st of named(body)) {
-      if (st.type !== "call") {
-        // if/unless/begin bodies
-        if (!/^(?:method|class|module|singleton_method)$/.test(st.type)) routeStatements(st, rc);
-        continue;
-      }
-      if (st.childForFieldName("receiver")) continue;
-      railsRoute(st, rc);
-    }
-  };
-  const railsRoute = (n: SyntaxNode, rc: RCtx) => {
-    const c = file.call(n);
-    if (!c) return;
-    const m = methodOf(n);
-    const opts = new Map(c.kwargs);
-    const body = blockBody(n);
-    if (HTTP_VERBS.has(m) || m === "match") {
-      let pathNode: SyntaxNode | undefined = c.args[0];
-      let pathRes: Resolved | undefined = pathNode ? segOf(pathNode) : undefined;
-      let tgt = target(opts.get("to"));
-      if (!pathNode) {
-        const hashStyle = c.kwargs.find(([k]) => !ROUTE_OPTS.has(k));
-        if (hashStyle) {
-          pathRes = lit(hashStyle[0]);
-          tgt ??= target(hashStyle[1]);
-        }
-      }
-      // handler: explicit `c#a`, else controller:/action: options, else the enclosing resource + symbol path
-      const ctrlOpt = opts.get("controller") ? file.stringLiteral(opts.get("controller")!) : undefined;
-      const actOpt = opts.get("action") ? file.stringLiteral(opts.get("action")!) : undefined;
-      const symAction = pathNode && file.unwrap(pathNode).type === "simple_symbol" ? file.stringLiteral(pathNode) : undefined;
-      const handler = tgt ? handlerOf(rc.modules, tgt[0], tgt[1]) : handlerOf(rc.modules, ctrlOpt ?? rc.controller, actOpt ?? symAction);
-      if (!pathRes) {
-        routeAt(m === "match" ? "ANY" : m.toUpperCase(), rc.prefix, n, "rails", n.text.slice(0, 80), handler);
-        return;
-      }
-      const on = opts.get("on") ? file.stringLiteral(opts.get("on")!) : undefined;
-      const base = on === "member" && rc.member ? rc.member : on === "collection" && rc.collection ? rc.collection : rc.prefix;
-      const full = join(base, pathRes);
-      let methods = [m.toUpperCase()];
-      if (m === "match") {
-        const via = strings(opts.get("via")).map((v) => v.toUpperCase());
-        methods = !via.length || via.includes("ALL") ? ["ANY"] : via;
-      }
-      for (const mm of methods) routeAt(mm, full, n, "rails", (pathNode ?? n).text, handler);
-      return;
-    }
-    if (m === "root") {
-      const tgt = target(c.args[0]) ?? target(opts.get("to"));
-      routeAt("GET", rc.prefix, n, "rails", n.text.slice(0, 80), tgt ? handlerOf(rc.modules, tgt[0], tgt[1]) : undefined);
-      return;
-    }
-    if (m === "resources" || m === "resource") {
-      const plural = m === "resources";
-      const names = c.args.map((a) => file.stringLiteral(a)).filter((s): s is string => !!s);
-      const only = opts.has("only") ? new Set(strings(opts.get("only"))) : undefined;
-      const except = new Set(strings(opts.get("except")));
-      const param = (opts.get("param") && file.stringLiteral(opts.get("param")!)) || "id";
-      const pathOpt = opts.get("path");
-      const ctrlOpt = opts.get("controller") ? file.stringLiteral(opts.get("controller")!) : undefined;
-      for (const name of names) {
-        // singular `resource :profile` is served by the plural ProfilesController (Rails convention)
-        const controller = ctrlOpt ?? (plural ? name : pluralize(name));
-        const base = join(rc.prefix, pathOpt ? segOf(pathOpt) : lit(name));
-        const memberP = plural ? join(base, `:${param}`) : base;
-        const nestedP = plural ? join(base, `:${singularize(name)}_${param}`) : base;
-        const want = (a: string) => (!only || only.has(a)) && !except.has(a);
-        const acts: [string, string, Resolved][] = plural
-          ? [["index", "GET", base], ["create", "POST", base], ["new", "GET", join(base, "new")], ["edit", "GET", join(memberP, "edit")], ["show", "GET", memberP], ["update", "PATCH", memberP], ["update", "PUT", memberP], ["destroy", "DELETE", memberP]]
-          : [["create", "POST", base], ["new", "GET", join(base, "new")], ["edit", "GET", join(base, "edit")], ["show", "GET", base], ["update", "PATCH", base], ["update", "PUT", base], ["destroy", "DELETE", base]];
-        for (const [a, verb, p] of acts) if (want(a)) routeAt(verb, p, n, "rails", n.text.split("\n")[0].slice(0, 80), handlerOf(rc.modules, controller, a));
-        if (body) routeStatements(body, { prefix: nestedP, member: memberP, collection: base, modules: rc.modules, controller });
-      }
-      return;
-    }
-    if (!body) return;
-    if (m === "member" && rc.member) return routeStatements(body, { prefix: rc.member, modules: rc.modules, controller: rc.controller });
-    if (m === "collection" && rc.collection) return routeStatements(body, { prefix: rc.collection, modules: rc.modules, controller: rc.controller });
-    if (m === "namespace") {
-      const p = opts.get("path") ?? c.args[0];
-      const mod = (opts.get("module") && file.stringLiteral(opts.get("module")!)) || (c.args[0] && file.stringLiteral(c.args[0]));
-      return routeStatements(body, { prefix: p ? join(rc.prefix, segOf(p)) : rc.prefix, modules: mod ? [...rc.modules, ...mod.split("/")] : rc.modules });
-    }
-    if (m === "scope") {
-      const p = c.args[0] ?? opts.get("path");
-      const mod = opts.get("module") ? file.stringLiteral(opts.get("module")!) : undefined;
-      return routeStatements(body, { ...rc, prefix: p ? join(rc.prefix, segOf(p)) : rc.prefix, modules: mod ? [...rc.modules, ...mod.split("/")] : rc.modules });
-    }
-    if (m === "controller" && c.args[0]) {
-      const ctrl = file.stringLiteral(c.args[0]);
-      return routeStatements(body, { ...rc, controller: ctrl ?? rc.controller });
-    }
-    if (m === "draw" || m === "concern" || m === "mount") return;
-    // constraints / defaults / controller / with_options / ... : same prefix
-    routeStatements(body, rc);
-  };
-  const drawBlocks: SyntaxNode[] = [];
-  for (const n of callNodes) {
-    if (methodOf(n) !== "draw" || !n.childForFieldName("block")) continue;
-    const recv = n.childForFieldName("receiver");
-    if (!recv || !/\broutes$/.test(recv.text)) continue;
-    drawBlocks.push(n);
-    if (/Karafka/.test(src)) continue; // Karafka routing, handled below
-    routeStatements(blockBody(n), { prefix: lit(""), modules: [] });
-  }
+  // ------------------------------------------------------------ routes
+  facts.routes.push(...RubyRoutes.of(ctx, tree).routesOf(abs));
+  // Karafka routing uses the same `routes.draw do` form
+  const drawBlocks = callNodes.filter((n) => methodOf(n) === "draw" && n.childForFieldName("block") && /\broutes$/.test(n.childForFieldName("receiver")?.text ?? ""));
   const inDraw = (n: SyntaxNode) => drawBlocks.some((d) => n.startIndex >= d.startIndex && n.endIndex <= d.endIndex);
-
-  // ------------------------------------------------------------ Sinatra / Hanami routes
-  const sinatra = /\bSinatra\b|require\s*\(?\s*["']sinatra/.test(src);
-  const hanami = /\bHanami::(?:Routes|Router|API)\b/.test(src);
-  if (sinatra || hanami) {
-    for (const n of callNodes) {
-      if (n.childForFieldName("receiver") || inDraw(n)) continue;
-      const m = methodOf(n);
-      if (!HTTP_VERBS.has(m)) continue;
-      const c = file.call(n);
-      const pathNode = c?.args[0];
-      if (!c || !pathNode) continue;
-      const isSinatra = sinatra && !!n.childForFieldName("block");
-      const isHanami = hanami && !!kw(c, "to");
-      if (!isSinatra && !isHanami) continue;
-      let prefix = lit("");
-      const pre: SyntaxNode[] = [];
-      for (let p = n.parent; p; p = p.parent) {
-        if ((p.type === "do_block" || p.type === "block") && p.parent?.type === "call" && !p.parent.childForFieldName("receiver") && /^(?:namespace|scope|slice)$/.test(methodOf(p.parent))) {
-          const a = argsOf(p.parent)[0];
-          if (a && methodOf(p.parent) !== "slice") pre.unshift(a);
-          else if (methodOf(p.parent) === "slice") {
-            const at = kw(file.call(p.parent)!, "at");
-            if (at) pre.unshift(at);
-          }
-        }
-      }
-      for (const a of pre) prefix = join(prefix, segOf(a));
-      routeAt(m.toUpperCase(), join(prefix, segOf(pathNode)), n, isSinatra ? "sinatra" : "hanami", pathNode.text);
-    }
-  }
 
   // ------------------------------------------------------------ HTTParty classes
   for (const cls of file.nodesOfType("class")) {
@@ -759,7 +664,6 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     const clsName = cls.childForFieldName("name")?.text ?? "";
     const bu = stmts.find((s) => s.type === "call" && methodOf(s) === "base_uri" && !s.childForFieldName("receiver"));
     const baseNode = bu ? argsOf(bu)[0] : undefined;
-    const base = baseNode ? file.resolve(baseNode) : undefined;
     for (const n of file.nodesOfType("call", cls)) {
       const m = methodOf(n);
       if (!HTTP_VERBS.has(m)) continue;
@@ -770,7 +674,7 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
       while (owner && owner.type !== "class") owner = owner.parent;
       if (owner?.id !== cls.id) continue;
       handledHttp.add(n.id);
-      httpCall(m.toUpperCase(), argsOf(n)[0], n, "httparty", base);
+      httpCall(m.toUpperCase(), argsOf(n)[0], n, "httparty", baseNode);
     }
   }
 
@@ -780,125 +684,143 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
   const KAFKA_PRODUCE = new Set(["produce", "produce_sync", "produce_async", "deliver_message", "deliver_message_async"]);
 
   for (const n of callNodes) {
-    const r = resolved.get(n.id);
-    if (!r || handledHttp.has(n.id)) continue;
-    const { info: c, binding: b } = r;
-    const path = r.path.map(stripBang);
-    const last = path[path.length - 1];
-    const mod = b.module;
+    if (handledHttp.has(n.id)) continue;
+    for (const r of resolved.get(n.id) ?? []) {
+      const { info: c, binding: b } = r;
+      const path = r.path.map(stripBang);
+      const last = path[path.length - 1];
+      const mod = b.module;
 
-    // --- module-level HTTP clients: HTTParty.get(url), RestClient.post(url, body), HTTP.headers(..).get(url)
-    const client = MODULE_CLIENTS[mod];
-    if (client && b.origin === "import") {
-      if ((path.length === 1 || (client === "http.rb" && path.length > 1)) && HTTP_VERBS.has(last)) {
-        httpCall(last.toUpperCase(), c.args[0] ?? kw(c, "url"), n, client);
+      // --- module-level HTTP clients: HTTParty.get(url), RestClient.post(url, body), HTTP.headers(..).get(url)
+      const client = MODULE_CLIENTS[mod];
+      if (client && b.origin === "import") {
+        if ((path.length === 1 || (client === "http.rb" && path.length > 1)) && HTTP_VERBS.has(last)) {
+          httpCall(last.toUpperCase(), c.args[0] ?? kw(c, "url"), n, client);
+          continue;
+        }
+        if (client === "http.rb" && last === "request" && c.args.length >= 2) {
+          httpRequest(c.args[0], c.args[1], n, client);
+          continue;
+        }
+      }
+      if (mod === "RestClient::Request" && last === "execute") {
+        httpRequest(kw(c, "method"), kw(c, "url"), n, "rest-client");
         continue;
       }
-    }
-    if (mod === "RestClient::Request" && last === "execute") {
-      const mNode = kw(c, "method");
-      httpCall((mNode && file.stringLiteral(mNode)) || "ANY", kw(c, "url"), n, "rest-client");
-      continue;
-    }
-    if (mod === "Typhoeus::Request" && last === "new" && c.args[0]) {
-      const mNode = kw(c, "method");
-      httpCall((mNode && file.stringLiteral(mNode)) || "GET", c.args[0], n, "typhoeus");
-      continue;
-    }
-    // --- Faraday connection: conn = Faraday.new(url: base); conn.get("/x")
-    if (mod === "Faraday" && b.origin !== "import" && b.ctorName === "Faraday" && path.length === 1 && HTTP_VERBS.has(last)) {
-      const ct = ctorOf.get(b);
-      const baseNode = ct?.kwargs.get("url") ?? ct?.args[0];
-      const base = baseNode && file.unwrap(baseNode).type !== "hash" ? resolveUrl(baseNode) : undefined;
-      httpCall(last.toUpperCase(), c.args[0] ?? kw(c, "url"), n, "faraday", base);
-      continue;
-    }
-    // --- Net::HTTP
-    if (mod === "Net::HTTP" && b.origin === "import" && path.length === 1) {
-      const fn = path[0];
-      const method = /^(?:get|get_response|get_print)$/.test(fn) ? "GET" : /^(?:post|post_form)$/.test(fn) ? "POST" : undefined;
-      if (method) {
-        // Net::HTTP.get(URI(url)) | Net::HTTP.get("host", "/path")
-        const a0 = c.args[0];
-        const hostForm = method === "GET" && c.args.length >= 2 && !!a0 && file.unwrap(a0).type === "string" && !isAbsUrl(file.stringLiteral(a0) ?? "");
-        httpCall(method, hostForm ? c.args[1] : a0, n, "net-http");
+      if (mod === "Typhoeus::Request" && last === "new" && c.args[0]) {
+        const mNode = kw(c, "method");
+        if (mNode) httpRequest(mNode, c.args[0], n, "typhoeus");
+        else httpCall("GET", c.args[0], n, "typhoeus");
         continue;
       }
-    }
-    if (/^Net::HTTP::(?:Get|Post|Put|Patch|Delete|Head|Options)$/.test(mod) && b.origin === "import" && last === "new" && path.length === 1) {
-      httpCall(b.importedName.toUpperCase(), c.args[0], n, "net-http");
-      continue;
-    }
-    if (mod === "Net::HTTP" && b.origin !== "import" && b.ctorName === "HTTP" && path.length === 1 && HTTP_VERBS.has(last)) {
-      httpCall(last.toUpperCase(), c.args[0], n, "net-http");
+      // --- Faraday connection: conn = Faraday.new(url: base); conn.get("/x")
+      if (mod === "Faraday" && b.origin !== "import" && b.ctorName === "Faraday" && path.length === 1 && (HTTP_VERBS.has(last) || (last === "run_request" && c.args.length >= 2))) {
+        const ct = ctorOf.get(b);
+        const baseNode = ct?.kwargs.get("url") ?? ct?.args[0];
+        const base = baseNode && file.unwrap(baseNode).type !== "hash" ? baseNode : undefined;
+        if (last === "run_request") httpRequest(c.args[0], c.args[1], n, "faraday", base);
+        else httpCall(last.toUpperCase(), c.args[0] ?? kw(c, "url"), n, "faraday", base);
+        continue;
+      }
+      // --- Net::HTTP
+      if (mod === "Net::HTTP" && b.origin === "import" && path.length === 1) {
+        const fn = path[0];
+        const method = /^(?:get|get_response|get_print)$/.test(fn) ? "GET" : /^(?:post|post_form)$/.test(fn) ? "POST" : undefined;
+        if (method) {
+          // Net::HTTP.get(URI(url)) | Net::HTTP.get("host", "/path")
+          const a0 = c.args[0];
+          const hostForm = method === "GET" && c.args.length >= 2 && !!a0 && file.unwrap(a0).type === "string" && !isAbsUrl(file.stringLiteral(a0) ?? "");
+          httpCall(method, hostForm ? c.args[1] : a0, n, "net-http");
+          continue;
+        }
+      }
+      if (/^Net::HTTP::(?:Get|Post|Put|Patch|Delete|Head|Options)$/.test(mod) && b.origin === "import" && last === "new" && path.length === 1) {
+        httpCall(b.importedName.toUpperCase(), c.args[0], n, "net-http");
+        continue;
+      }
+      if (mod === "Net::HTTP" && b.origin !== "import" && b.ctorName === "HTTP" && path.length === 1 && HTTP_VERBS.has(last)) {
+        httpCall(last.toUpperCase(), c.args[0], n, "net-http");
+        continue;
+      }
+
+      if (mod === "Net::HTTP" && b.origin !== "import" && b.ctorName === "HTTP" && path.length === 1 && last === "send_request" && c.args.length >= 2) {
+      httpRequest(c.args[0], c.args[1], n, "net-http");
       continue;
     }
 
     // --- Kafka (ruby-kafka, rdkafka, WaterDrop, Karafka.producer)
-    if (KAFKA_MOD.test(mod) && path.length >= 1) {
-      const fw = mod.startsWith("Rdkafka") ? "rdkafka" : mod.startsWith("WaterDrop") || mod.startsWith("Karafka") ? "waterdrop" : "ruby-kafka";
-      if (KAFKA_PRODUCE.has(last)) {
-        message("producers", "kafka", kw(c, "topic"), n, fw);
-        continue;
-      }
-      if (last === "subscribe" && b.origin !== "import") {
-        const topics = c.args.filter((a) => file.unwrap(a).type !== "hash");
-        if (!topics.length) message("consumers", "kafka", undefined, n, fw);
-        for (const t of topics) message("consumers", "kafka", t, n, fw);
-        continue;
-      }
-      if (last === "each_message" || last === "each_batch") {
-        const t = kw(c, "topic");
-        if (t) {
-          message("consumers", "kafka", t, n, fw);
+      if (KAFKA_MOD.test(mod) && path.length >= 1) {
+        const fw = mod.startsWith("Rdkafka") ? "rdkafka" : mod.startsWith("WaterDrop") || mod.startsWith("Karafka") ? "waterdrop" : "ruby-kafka";
+        if (KAFKA_PRODUCE.has(last)) {
+          message("producers", "kafka", kw(c, "topic"), n, fw);
           continue;
         }
+        if (last === "subscribe" && b.origin !== "import") {
+          const topics = c.args.filter((a) => file.unwrap(a).type !== "hash");
+          if (!topics.length) message("consumers", "kafka", undefined, n, fw);
+          for (const t of topics) message("consumers", "kafka", t, n, fw);
+          continue;
+        }
+        if (last === "each_message" || last === "each_batch") {
+          const t = kw(c, "topic");
+          if (t) {
+            message("consumers", "kafka", t, n, fw);
+            continue;
+          }
+        }
       }
-    }
 
-    // --- Sneakers.publish(msg, to_queue: "q")
-    if (mod === "Sneakers" && last === "publish") {
-      message("producers", "rabbitmq", kw(c, "to_queue"), n, "sneakers");
-      continue;
-    }
+      // --- Sneakers.publish(msg, to_queue: "q")
+      if (mod === "Sneakers" && last === "publish") {
+        message("producers", "rabbitmq", kw(c, "to_queue"), n, "sneakers");
+        continue;
+      }
 
-    // --- gRPC client: stub = Pkg::Svc::Stub.new(...); stub.say_hello(req)
-    if (b.origin !== "import" && b.ctorName === "Stub" && /::Stub$/.test(mod) && path.length === 1) {
-      const segs = mod.split("::");
-      const short = segs[segs.length - 2];
-      if (!short) continue;
-      const rpc = camelize(path[0]);
-      const p = lookupProtoService(ctx, short);
-      if (p.rpcs.size && !p.rpcs.has(rpc)) continue;
-      const reason = p.reason ?? (p.rpcs.size ? undefined : `rpc ${rpc} not confirmed by a .proto`);
-      facts.rpcCalls.push({ service: p.fqn, method: rpc, confidence: reason ? "inferred" : "exact", ...(reason ? { reason } : {}), loc: file.loc(n), framework: "grpc" });
-      continue;
+      // --- gRPC client: stub = Pkg::Svc::Stub.new(...); stub.say_hello(req)
+      if (b.origin !== "import" && b.ctorName === "Stub" && /::Stub$/.test(mod) && path.length === 1) {
+        const segs = mod.split("::");
+        const short = segs[segs.length - 2];
+        if (!short) continue;
+        const rpc = camelize(path[0]);
+        const p = lookupProtoService(ctx, short);
+        if (p.rpcs.size && !p.rpcs.has(rpc)) continue;
+        const reason = p.reason ?? (p.rpcs.size ? undefined : `rpc ${rpc} not confirmed by a .proto`);
+        facts.rpcCalls.push({ service: p.fqn, method: rpc, confidence: reason ? "inferred" : "exact", ...(reason ? { reason } : {}), loc: file.loc(n), framework: "grpc" });
+        continue;
+      }
     }
   }
 
   // --- Bunny (RabbitMQ): publish / subscribe / pop on exchanges & queues
-  const viaFor = (recv: SyntaxNode): CallParts | undefined => {
+  const BUNNY = /^Bunny(?:::|$)/;
+  const isDefaultExchange = (a: SyntaxNode | undefined) => !!a && file.stringLiteral(a) === "";
+  for (const n of callNodes) {
+    // channel.basic_publish(payload, exchange, routing_key) / basic_consume(queue, ..) / basic_get(queue)
+    const r = resolved.get(n.id)?.[0];
+    if (!r || !/^Bunny(?:::|$)/.test(r.binding.module)) continue;
+    const last = r.path[r.path.length - 1];
+    const a = r.info.args;
+    if (last === "basic_publish" && a.length >= 3) message("producers", "rabbitmq", isDefaultExchange(a[1]) ? a[2] : a[1], n, "bunny");
+    else if ((last === "basic_consume" || last === "basic_get") && a[0]) message("consumers", "rabbitmq", a[0], n, "bunny");
+  }
+  const viaFor = (recv: SyntaxNode): CallParts[] => {
     const u = file.unwrap(recv);
-    if (u.type === "call") {
-      const r = resolveChain(u);
-      if (!r || !/^Bunny(?:::|$)/.test(r.binding.module)) return undefined;
-      return partsOf(file.call(u)!);
-    }
-    const r = resolveChain(u);
-    if (!r || r.path.length || !/^Bunny(?:::|$)/.test(r.binding.module)) return undefined;
-    return viaOf.get(r.binding);
+    const all = resolveChains(u).filter((r) => BUNNY.test(r.binding.module));
+    if (u.type === "call") return all.length ? [partsOf(file.call(u)!)] : [];
+    return all.flatMap((r) => (r.path.length ? [] : (viaOf.get(r.binding) ?? [])));
   };
   for (const n of callNodes) {
     const m = methodOf(n);
-    if (!/^(?:publish|subscribe|pop|basic_publish)$/.test(m)) continue;
+    if (!/^(?:publish|subscribe|pop)$/.test(m)) continue;
     const recv = n.childForFieldName("receiver");
-    const via = recv ? viaFor(recv) : undefined;
-    if (!via) continue;
     const c = file.call(n)!;
-    const vm = via.method;
-    if (m === "publish" && /^(?:topic|fanout|direct|headers|exchange)$/.test(vm)) message("producers", "rabbitmq", via.args[0], n, "bunny");
-    else if (m === "publish" && vm === "default_exchange") message("producers", "rabbitmq", kw(c, "routing_key"), n, "bunny");
-    else if (vm === "queue") message(m === "publish" ? "producers" : "consumers", "rabbitmq", via.args[0], n, "bunny");
+    const key = kw(c, "routing_key") ?? kw(c, "key");
+    for (const via of recv ? viaFor(recv) : []) {
+      const vm = via.method;
+      if (m === "publish" && /^(?:topic|fanout|direct|headers|exchange)$/.test(vm)) message("producers", "rabbitmq", isDefaultExchange(via.args[0]) ? key : via.args[0], n, "bunny");
+      else if (m === "publish" && vm === "default_exchange") message("producers", "rabbitmq", key, n, "bunny");
+      else if (/^(?:(?:quorum_|durable_)?queue|stream)$/.test(vm)) message(m === "publish" ? "producers" : "consumers", "rabbitmq", via.args[0], n, "bunny");
+    }
   }
 
   // --- receiverless class DSLs: Sneakers from_queue, Racecar subscribes_to, Karafka routing `topic :x`
@@ -972,9 +894,19 @@ function extractRuby({ file, abs, rel, service, ctx }: LanguageExtractInput): La
     }
   }
 
+  rubySdkFacts({
+    file,
+    facts,
+    calls: callNodes.flatMap((n) => (resolved.get(n.id) ?? []).map((r) => ({ node: n, binding: r.binding, path: r.path.map(stripBang), via: viaOf.get(r.binding) }))),
+    isRecordClass,
+    lookup,
+    isSequel: (n) => resolveChains(n).some((r) => isSequelDb({ ...r, via: viaOf.get(r.binding)?.method })),
+  });
+
+  expandFacts(file, facts);
   const byLoc = (a: { loc: { line: number; column: number } }, b: { loc: { line: number; column: number } }) => a.loc.line - b.loc.line || a.loc.column - b.loc.column;
-  for (const k of ["routes", "httpCalls", "producers", "consumers", "rpcCalls"] as const) (facts[k] as { loc: { line: number; column: number } }[]).sort(byLoc);
+  for (const k of ["creations", "routes", "httpCalls", "producers", "consumers", "rpcCalls"] as const) (facts[k] as { loc: { line: number; column: number } }[]).sort(byLoc);
   return facts;
 }
 
-registerLanguage({ id: "rb", extensions: [".rb"], grammar: "ruby", extractFile: extractRuby });
+registerLanguage({ id: "rb", extensions: [".rb"], grammar: "ruby", hooks: rubyHooks, extractFile: extractRuby });

@@ -1,7 +1,7 @@
 import { edgeId, graphqlId } from "../core/canonical.js";
 import type { CallEdge, CallNode, SourceLocation } from "../core/types.js";
 import type { ExtractContext, ExtractResult, Extractor, Unresolved } from "./types.js";
-import { Node, SyntaxKind, locOf, serviceNode, tsFiles } from "./ts-shared.js";
+import { Node, SyntaxKind, locOf, serviceNode, tsFiles, nodesOfKind } from "./ts-shared.js";
 import { finalize, sortUnresolved } from "./prisma-sql.js";
 
 /**
@@ -433,12 +433,12 @@ export const graphqlExtractor: Extractor = {
     // ---------------------------------------------------------------- TS/JS tagged templates
     for (const sf of tsFiles(ctx)) {
       const tpls: Node[] = [];
-      for (const tt of sf.getDescendantsOfKind(SyntaxKind.TaggedTemplateExpression)) {
+      for (const tt of nodesOfKind(sf, SyntaxKind.TaggedTemplateExpression)) {
         const tag = tt.getTag();
         const name = Node.isIdentifier(tag) ? tag.getText() : Node.isPropertyAccessExpression(tag) ? tag.getName() : "";
         if (TAGS.has(name)) tpls.push(tt.getTemplate());
       }
-      for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      for (const call of nodesOfKind(sf, SyntaxKind.CallExpression)) {
         const callee = call.getExpression();
         const a = call.getArguments()[0];
         if (Node.isIdentifier(callee) && TAGS.has(callee.getText()) && a && (Node.isNoSubstitutionTemplateLiteral(a) || Node.isTemplateExpression(a))) tpls.push(a);

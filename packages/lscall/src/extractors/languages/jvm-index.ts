@@ -5,7 +5,7 @@ import type { ExtractContext } from "../types.js";
  * text of the scan's files (cheap regex scans — the tree-sitter tree of the current file is all the
  * language extractor gets, but Spring/JPA/gRPC facts routinely span files):
  *
- * - JPA entities: `@Entity [@Table(name = "x")] class Foo` -> Foo -> table (`x`, `@Entity(name)`, or the
+ * - JPA entities: `@Entity [@Table(name = "x")] class Foo` -> Foo -> table (`[<schema>.]x`, `@Entity(name)`, or the
  *   lower-cased class name).
  * - Spring Data repositories: `interface FooRepository extends JpaRepository<Foo, Long>` (Kotlin
  *   `interface FooRepository : JpaRepository<Foo, Long>`) -> FooRepository -> entity Foo.
@@ -14,19 +14,40 @@ import type { ExtractContext } from "../types.js";
  *   MongoRepository<Foo, String>` repositories are indexed like JPA ones (base MongoRepository).
  * - `.proto` services: short service name -> `{ pkg, rpcs, service }` candidates (to build
  *   `grpc:<pkg.Service>/<Method>` from generated Java stubs `BillingGrpc.*`).
- * - Spring Boot properties: `application*.properties|yml|yaml` / `bootstrap*` per owning service ->
- *   key -> value (+ `relFile:line` evidence). Profile-less files win over profile files.
+ * - Panache (Quarkus): entities extending `PanacheEntity[Base]` / `PanacheMongoEntity[Base]` (also through a
+ *   common base class) are marked `panache`; `class R implements PanacheRepository<Foo>` is a repository.
+ * - Class declarations by simple name (package, file, supertypes) so the framework modules can open the file
+ *   that declares an interface, constant holder or implementation class (see jvm-ast.ts `findClass`).
+ * - Files mentioning @ApplicationPath, addPathPrefix, reactive messaging or Ktor routing, per service.
+ *
+ * The same simple name may exist in several services: lookups go through `pick` (same package, then same
+ * service, then first). Application properties live in src/resolvers/properties.ts.
  *
  * Everything is sorted / first-wins in ctx.files order, so the index is deterministic.
  */
 
-export interface EntityInfo {
+interface Declared {
+  pkg: string;
+  service: string;
+}
+export interface EntityInfo extends Declared {
+  /** Table / collection name. */
   table: string;
+  /** The name is written in the source (not derived from the class name). */
+  explicit: boolean;
+  /** The name comes from this constant. */
+  constant?: string;
   rel: string;
 }
-export interface RepoInfo {
+export interface RepoInfo extends Declared {
   entity: string;
   base: string;
+}
+export interface ClassDecl extends Declared {
+  name: string;
+  abs: string;
+  /** Simple names of the declared supertypes. */
+  bases: string[];
 }
 export interface ProtoInfo {
   pkg: string;
@@ -35,19 +56,31 @@ export interface ProtoInfo {
   service: string;
   rel: string;
 }
-export interface PropValue {
-  value: string;
-  rel: string;
-  line: number;
-}
 export interface JvmIndex {
-  entities: Map<string, EntityInfo>;
-  /** Spring Data MongoDB `@Document` class -> collection (as written). */
-  documents: Map<string, EntityInfo>;
-  repos: Map<string, RepoInfo>;
+  entities: Map<string, EntityInfo[]>;
+  /** Document classes (Spring Data MongoDB / Elasticsearch, Panache MongoDB) -> collection or index (as written). */
+  documents: Map<string, EntityInfo[]>;
+  repos: Map<string, RepoInfo[]>;
+  classes: Map<string, ClassDecl[]>;
+  /** Simple names of classes declared next to JAX-RS annotations, and of their subtypes. */
+  jaxRs: Set<string>;
+  /** The same for Spring web annotations. */
+  spring: Set<string>;
+  /** Simple names some class extends or implements. */
+  bases: Set<string>;
+  /** Panache active-record classes. */
+  panache: Map<ClassDecl, "sql" | "mongo">;
   protos: Map<string, ProtoInfo[]>;
-  /** service -> property key -> value */
-  props: Map<string, Map<string, PropValue>>;
+  /** service -> files mentioning a framework feature that needs a service-wide view. */
+  files: Record<"applicationPath" | "reactiveMessaging" | "ktorRouting" | "pathPrefix", Map<string, string[]>>;
+}
+
+/** The declaration meant by a simple name: same package, else same service, else the first one. */
+export function pick<T extends Declared>(list: T[] | undefined, service: string, pkg?: string): T | undefined {
+  if (!list) return undefined;
+  const inPkg = pkg === undefined ? [] : list.filter((e) => e.pkg === pkg);
+  const from = inPkg.length ? inPkg : list;
+  return from.find((e) => e.service === service) ?? from[0];
 }
 
 /** Spring Data base interfaces whose first type argument is a relational entity. */
@@ -68,6 +101,10 @@ export const REPO_BASES = new Set([
 
 /** Spring Data MongoDB repository bases (first type argument = a `@Document` class). */
 export const MONGO_REPO_BASES = new Set(["MongoRepository", "ReactiveMongoRepository"]);
+/** Spring Data Elasticsearch repository bases (first type argument = a `@Document(indexName)` class). */
+export const ELASTIC_REPO_BASES = new Set(["ElasticsearchRepository", "ReactiveElasticsearchRepository"]);
+/** Quarkus Panache repository bases, normalized to `PanacheRepository` / `PanacheMongoRepository`. */
+const PANACHE_REPO = /\b(?:Reactive)?Panache(Mongo)?Repository(?:Base)?\s*<\s*([\w.]+)/;
 
 const cache = new WeakMap<ExtractContext, JvmIndex>();
 
@@ -130,20 +167,51 @@ function annArgs(block: string, name: string): string | undefined {
   return m[1] ?? "";
 }
 
-function nameAttr(args: string): string | undefined {
-  const m = /\bname\s*=\s*"([^"]*)"/.exec(args);
-  return m && m[1] ? m[1] : undefined;
+/** Value of an attribute (default `name`): a literal, or a constant declared in the same file. */
+function nameAttr(args: string, text: string, attr = "name"): { name: string; constant?: string } | undefined {
+  const m = new RegExp(String.raw`\b${attr}\s*=\s*(?:"([^"]*)"|(?:\w+\.)*([A-Za-z_]\w*))`).exec(args);
+  if (!m) return undefined;
+  if (m[1] !== undefined) return m[1] ? { name: m[1] } : undefined;
+  const value = new RegExp(String.raw`\b${m[2]}\s*(?::\s*String\s*)?=\s*"([^"]+)"`).exec(text)?.[1];
+  return value === undefined ? undefined : { name: value, constant: m[2] };
 }
 
-function lineAt(text: string, offset: number): number {
-  let line = 1;
-  for (let i = 0; i < offset; i++) if (text.charCodeAt(i) === 10) line++;
-  return line;
+const CLASS_DECL = /\b(?:class|interface|object|record)\s+([A-Za-z_]\w*)((?:(?!\b(?:class|interface|object|record)\b)[^{;])*)/g;
+
+/** Simple names of the supertypes in a declaration header (`<T> extends A<B> implements C`, `(val x: Int) : A(), C`). */
+function basesOf(header: string): string[] {
+  let h = header;
+  for (let prev = ""; prev !== h; ) {
+    prev = h;
+    h = h.replace(/<[^<>]*>|\([^()]*\)/g, " ");
+  }
+  h = h.split(/@|\b(?:fun|val|var|permits)\b/)[0];
+  const java = [...h.matchAll(/\b(?:extends|implements)\s+((?:(?!\b(?:extends|implements)\b)[^{])*)/g)].map((m) => m[1]);
+  const list = java.length ? java.join(",") : (/^[^:]*:(.*)$/s.exec(h)?.[1] ?? "");
+  return list
+    .split(",")
+    .map((t) => /^\s*(?:[\w]+\.)*(\w+)/.exec(t)?.[1])
+    .filter((t): t is string => !!t);
 }
 
 function build(ctx: ExtractContext): JvmIndex {
-  const idx: JvmIndex = { entities: new Map(), documents: new Map(), repos: new Map(), protos: new Map(), props: new Map() };
-  const propFiles: string[] = [];
+  const idx: JvmIndex = {
+    entities: new Map(),
+    documents: new Map(),
+    repos: new Map(),
+    classes: new Map(),
+    jaxRs: new Set(),
+    spring: new Set(),
+    bases: new Set(),
+    panache: new Map(),
+    protos: new Map(),
+    files: { applicationPath: new Map(), reactiveMessaging: new Map(), ktorRouting: new Map(), pathPrefix: new Map() },
+  };
+  const push = <T>(m: Map<string, T[]>, k: string, v: T) => {
+    const list = m.get(k);
+    if (list) list.push(v);
+    else m.set(k, [v]);
+  };
   for (const abs of ctx.files) {
     if (/\.(?:java|kts?)$/.test(abs)) {
       let src: string;
@@ -152,24 +220,40 @@ function build(ctx: ExtractContext): JvmIndex {
       } catch {
         continue;
       }
-      if (!/@Entity\b|@Document\b|Repository\b/.test(src)) continue;
+      const service = ctx.serviceOf(abs);
+      const pkg = /^\s*package\s+([\w.]+)/m.exec(src)?.[1] ?? "";
+      if (src.includes("addPathPrefix")) push(idx.files.pathPrefix, service, abs);
+      if (src.includes("ApplicationPath")) push(idx.files.applicationPath, service, abs);
+      if (/\breactive\.messaging\b/.test(src)) push(idx.files.reactiveMessaging, service, abs);
+      if (/\bio\.ktor\.(?:server\.)?(?:routing|resources|application)\b/.test(src)) push(idx.files.ktorRouting, service, abs);
+      for (const m of src.matchAll(CLASS_DECL)) {
+        push(idx.classes, m[1], { name: m[1], pkg, service, abs, bases: basesOf(m[2]) });
+        if (src.includes(".ws.rs.")) idx.jaxRs.add(m[1]);
+        if (/\borg\.springframework\.(?:web\.bind|stereotype)\b/.test(src)) idx.spring.add(m[1]);
+      }
+      if (!/@Entity\b|@Document\b|@MongoEntity\b|Repository\b|\bPanache/.test(src)) continue;
       const text = stripComments(src);
       const rel = ctx.relPath(abs);
       if (text.includes("@")) {
         ENTITY_DECL.lastIndex = 0;
         for (let m: RegExpExecArray | null; (m = ENTITY_DECL.exec(text)); ) {
           const block = m[1];
-          const doc = annArgs(block, "Document");
-          if (doc !== undefined && !idx.documents.has(m[2])) {
-            const coll = /\b(?:collection|value)\s*=\s*"([^"]*)"/.exec(doc)?.[1] ?? /^\s*\(\s*"([^"]*)"/.exec(doc)?.[1];
-            idx.documents.set(m[2], { table: coll || m[2][0].toLowerCase() + m[2].slice(1), rel });
+          const doc = annArgs(block, "Document") ?? annArgs(block, "MongoEntity");
+          if (doc !== undefined) {
+            const coll = /\b(?:collection|value|indexName)\s*=\s*"([^"]*)"/.exec(doc)?.[1] || /^\s*\(\s*"([^"]*)"/.exec(doc)?.[1];
+            push(idx.documents, m[2], { table: coll || m[2][0].toLowerCase() + m[2].slice(1), explicit: !!coll, rel, pkg, service });
           }
           const ent = annArgs(block, "Entity");
           if (ent === undefined) continue;
           const tbl = annArgs(block, "Table");
-          const table = (tbl && nameAttr(tbl)) ?? nameAttr(ent) ?? m[2];
-          if (!idx.entities.has(m[2])) idx.entities.set(m[2], { table: table.toLowerCase(), rel });
+          const name = (tbl ? nameAttr(tbl, text) : undefined) ?? nameAttr(ent, text);
+          const schema = tbl ? nameAttr(tbl, text, "schema") : undefined;
+          push(idx.entities, m[2], { table: `${schema ? schema.name + "." : ""}${name?.name ?? m[2]}`.toLowerCase(), explicit: !!name, ...(name?.constant ? { constant: name.constant } : {}), rel, pkg, service });
         }
+      }
+      for (const m of text.matchAll(CLASS_DECL)) {
+        const pr = PANACHE_REPO.exec(m[2]);
+        if (pr) push(idx.repos, m[1], { entity: pr[2].slice(pr[2].lastIndexOf(".") + 1), base: `Panache${pr[1] ?? ""}Repository`, pkg, service });
       }
       const repoRe = /\binterface\s+([A-Za-z_]\w*)\s*(?:<[^{]*?>)?\s*(?:extends\b|:)([^{]*)/g;
       for (let m: RegExpExecArray | null; (m = repoRe.exec(text)); ) {
@@ -177,9 +261,9 @@ function build(ctx: ExtractContext): JvmIndex {
         repoRe.lastIndex = m.index + m[0].length - m[2].length + Math.max(1, supers.length);
         const sm = /\b([A-Za-z_]\w*)\s*<\s*([\w.]+)\s*[,>]/g;
         for (let s: RegExpExecArray | null; (s = sm.exec(supers)); ) {
-          if (!REPO_BASES.has(s[1]) && !MONGO_REPO_BASES.has(s[1])) continue;
+          if (!REPO_BASES.has(s[1]) && !MONGO_REPO_BASES.has(s[1]) && !ELASTIC_REPO_BASES.has(s[1])) continue;
           const entity = s[2].slice(s[2].lastIndexOf(".") + 1);
-          if (!idx.repos.has(m[1])) idx.repos.set(m[1], { entity, base: s[1] });
+          push(idx.repos, m[1], { entity, base: s[1], pkg, service });
           break;
         }
       }
@@ -203,69 +287,39 @@ function build(ctx: ExtractContext): JvmIndex {
         const rpcs = new Set<string>();
         for (const r of body.matchAll(/\brpc\s+([A-Za-z_]\w*)\s*\(/g)) rpcs.add(r[1]);
         const info: ProtoInfo = { pkg, name: m[1], rpcs, service: ctx.serviceOf(abs), rel: ctx.relPath(abs) };
-        const list = idx.protos.get(m[1]) ?? [];
-        list.push(info);
-        idx.protos.set(m[1], list);
+        push(idx.protos, m[1], info);
       }
-    } else if (/(?:^|[\\/])(?:application|bootstrap)(?:-[\w.-]+)?\.(?:properties|ya?ml)$/.test(abs)) {
-      propFiles.push(abs);
     }
   }
-  // profile-less files first, then by path
-  const isBase = (f: string) => /(?:^|[\\/])(?:application|bootstrap)\.(?:properties|ya?ml)$/.test(f);
-  propFiles.sort((a, b) => Number(isBase(b)) - Number(isBase(a)) || (a < b ? -1 : a > b ? 1 : 0));
-  for (const abs of propFiles) {
-    let src: string;
-    try {
-      src = ctx.readText(abs);
-    } catch {
-      continue;
+  // Panache active record, directly or through a base class
+  const panacheKind = (c: ClassDecl, seen: Set<ClassDecl>): "sql" | "mongo" | undefined => {
+    if (seen.has(c)) return undefined;
+    seen.add(c);
+    for (const b of c.bases) {
+      const m = /^(?:Reactive)?Panache(Mongo)?Entity(?:Base)?$/.exec(b);
+      if (m) return m[1] ? "mongo" : "sql";
+      const up = pick(idx.classes.get(b), c.service, c.pkg);
+      const k = up && panacheKind(up, seen);
+      if (k) return k;
     }
-    const service = ctx.serviceOf(abs);
-    const rel = ctx.relPath(abs);
-    const m = idx.props.get(service) ?? new Map<string, PropValue>();
-    idx.props.set(service, m);
-    const entries = abs.endsWith(".properties") ? parseProperties(src) : parseYamlFlat(src);
-    for (const [k, v, line] of entries) if (!m.has(k)) m.set(k, { value: v, rel, line });
+    return undefined;
+  };
+  for (const names of [idx.jaxRs, idx.spring]) {
+    for (let grown = names.size > 0; grown; ) {
+      grown = false;
+      for (const [name, list] of idx.classes) {
+        if (names.has(name) || !list.some((c) => c.bases.some((b) => names.has(b)))) continue;
+        names.add(name);
+        grown = true;
+      }
+    }
+  }
+  for (const list of idx.classes.values()) for (const c of list) for (const b of c.bases) idx.bases.add(b);
+  for (const list of idx.classes.values()) {
+    for (const c of list) {
+      const k = panacheKind(c, new Set());
+      if (k) idx.panache.set(c, k);
+    }
   }
   return idx;
-}
-
-/** `key=value` / `key: value` / `key value` lines (no multi-line continuations). */
-export function parseProperties(src: string): [string, string, number][] {
-  const out: [string, string, number][] = [];
-  src.split(/\r?\n/).forEach((raw, i) => {
-    const l = raw.trim();
-    if (!l || l.startsWith("#") || l.startsWith("!")) return;
-    const m = /^([^=:\s]+)\s*[=:\s]\s*(.*)$/.exec(l);
-    if (m) out.push([m[1], m[2].trim(), i + 1]);
-  });
-  return out;
-}
-
-/** Minimal block-YAML flattener: nested maps -> dotted keys, scalar values only (first document wins per key). */
-export function parseYamlFlat(src: string): [string, string, number][] {
-  const out: [string, string, number][] = [];
-  const stack: { indent: number; key: string }[] = [];
-  src.split(/\r?\n/).forEach((raw, i) => {
-    if (/^\s*(?:#|$)/.test(raw)) return;
-    if (/^(?:---|\.\.\.)\s*$/.test(raw)) {
-      stack.length = 0;
-      return;
-    }
-    const m = /^(\s*)(["']?)([^"':#][^:#]*?)\2\s*:(?:\s+(.*))?$/.exec(raw);
-    if (!m) return;
-    const indent = m[1].length;
-    while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
-    const key = [...stack.map((s) => s.key), m[3].trim()].join(".");
-    let val = (m[4] ?? "").replace(/\s+#.*$/, "").trim();
-    if (!val) {
-      stack.push({ indent, key: m[3].trim() });
-      return;
-    }
-    if (/^(['"]).*\1$/.test(val)) val = val.slice(1, -1);
-    if (val === "|" || val === ">" || val.startsWith("[") || val.startsWith("{") || val.startsWith("&") || val.startsWith("*")) return;
-    out.push([key, val, i + 1]);
-  });
-  return out;
 }

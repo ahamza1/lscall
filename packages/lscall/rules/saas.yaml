@@ -9,6 +9,8 @@
 # - Identity / auth / push providers         -> edgeKind uses,      nodeKind external_api
 # - Calls are matched as precisely as the grammar allows (specific callPattern and, where the SDK
 #   requires `new X()`, a `constructor` constraint) so `exact` is honest.
+# - Packages that only wrap their vendor in hooks, middleware or components are
+#   matched on import.
 pack: saas
 version: "1.0.0"
 description: Payments, messaging, AI and identity SDKs (Stripe, Twilio, SendGrid, OpenAI, Azure OpenAI, Anthropic, Gemini, Bedrock, Auth0, Okta, Cognito, Supabase Auth, Firebase).
@@ -55,6 +57,8 @@ rules:
       label: "SendGrid Mail"
 
   # ------------------------------------------------------------------ AI
+  # Clients whose base URL is not plainly the SDK's vendor (openai, @anthropic-ai/sdk) do not reach these
+  # rules: ts-ai.ts reports them.
   - id: openai-api
     description: "OpenAI SDK v4+: openai.chat.completions.create, responses.create, embeddings.create, images/audio/moderations"
     layer: saas

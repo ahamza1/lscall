@@ -2,9 +2,12 @@ import { parseProto, type ProtoService } from "../proto.js";
 import type { Resolved } from "../ts-shared.js";
 import type { ExtractContext } from "../types.js";
 import { dirname } from "node:path";
+import { ABSOLUTE, emptyResolved, GoProject, joinPrefix, type Framework, type GoFunc, type GoType, type RouterElement } from "./go-index.js";
+import { reachingWrites, type Write } from "./reaching.js";
+import { bind, NO_ENV, paramKey, paramMarker, unknownParam, type Env } from "./route-params.js";
 import { registerLanguage } from "./registry.js";
 import { toHttpTarget } from "./semantic.js";
-import { kwargsRecord, named, type SitterFile, type SyntaxNode } from "./sitter.js";
+import { createParser, kwargsRecord, named, SitterFile, type SitterHooks, type SyntaxNode } from "./sitter.js";
 import type { LangBindingFact, LangCallFact, LangFileFacts, ProducerFact, RouteFact } from "./index.js";
 import type { ArgView } from "./types.js";
 
@@ -35,7 +38,8 @@ import type { ArgView } from "./types.js";
  *            `r.Route("/p", func(r chi.Router) {...})`, `r.Group(func(r chi.Router){...})`, `r.With(mw)`);
  *            echo (`echo.New()`, `GET|POST|...|Any|Add`, `e.Group("/p")`); gorilla/mux (`mux.NewRouter()`,
  *            `HandleFunc|Handle(p, h)` + chained `.Methods(...)` (ANY without it),
- *            `r.PathPrefix("/p").Subrouter()` prefixes).
+ *            `r.Path(p).Methods(m).HandlerFunc(h)`, `r.PathPrefix("/p").Subrouter()` prefixes); fiber v2/v3
+ *            (`fiber.New()`, `Get|Post|...|All|Add`, `Group`, `Route(p, fn)`, `:id<int>`, `:id?`, `*`, `+`).
  *   httpCalls net/http `http.Get|Head|Post|PostForm(url)` (also `http.DefaultClient.X` and bound
  *            `*http.Client`), `http.NewRequest(method, url, body)` / `NewRequestWithContext`.
  *   kafka    segmentio/kafka-go: `kafka.NewReader(kafka.ReaderConfig{Topic | GroupTopics})` consumes,
@@ -50,9 +54,28 @@ import type { ArgView } from "./types.js";
  *            `X/*` fact). `c := pb.NewXClient(conn)` (or a field/param typed `pb.XClient`) then
  *            `c.M(ctx, req)` -> rpcCall `grpc:<pkg.X>/M` (exact when M is an rpc of the proto service).
  *
- * Known gaps: router/group prefixes do not flow through function calls (a `*gin.RouterGroup`
- * parameter has an unknown prefix -> routes are `inferred`); chi `Mount` and gorilla/mux
- * `PathPrefix(...).Handler(...)` catch-alls are not modelled; kafka-go writers without `Topic` rely on `kafka.Message{Topic}` literals.
+ *
+ * Router prefixes across functions and packages (go-index.ts, one pass over the scan before extraction):
+ *   a router or group keeps its prefix when it is passed to a function, method, closure or returned
+ *   registration function, returned from a function, or stored in a struct field or package variable. A
+ *   route gets one fact per prefix that reaches it. chi `Mount`, fiber `Mount`/`Use(prefix, app)` and
+ *   `http.StripPrefix` add mount prefixes; a pattern whose handler is itself a router is not a route.
+ *   Methods called on an interface reach every method of that name in the module (inferred). A
+ *   function without a known caller keeps an unknown prefix (inferred).
+ *
+ * String constants declared in another file or package of the scan resolve like same-file ones (inferred).
+ *
+ * String parameters in route paths (route-params.ts) take the value of every known call, one route per call and
+ * paired with the router of that call. Loops over a literal slice or map (`for _, reg := range registrars`) pass
+ * routers and strings element by element.
+ *
+ * A router variable written in several branches holds each value that can reach the use (reaching.ts), and an
+ * element of a map or slice of routers each router stored under its key: one inferred route per value.
+ *
+ * Known gaps: a reassigned string parameter, registration functions in a collection built with `append` or
+ * received as a parameter, and an unresolvable argument leave the route inferred with a reason; gorilla/mux
+ * `PathPrefix(...).Handler(...)` catch-alls that serve something other than a router; kafka-go writers without
+ * `Topic` rely on `kafka.Message{Topic}` literals.
  */
 
 // ------------------------------------------------------------------ module knowledge
@@ -62,6 +85,7 @@ const GIN = "github.com/gin-gonic/gin";
 const KAFKAGO = "github.com/segmentio/kafka-go";
 const GRPC = "google.golang.org/grpc";
 const isChi = (m: string) => /^github\.com\/go-chi\/chi(?:\/v\d+)?$/.test(m);
+const isFiber = (m: string) => /^github\.com\/gofiber\/fiber(?:\/v\d+)?$/.test(m);
 const isMux = (m: string) => m === "github.com/gorilla/mux";
 const isEcho = (m: string) => /^github\.com\/labstack\/echo(?:\/v\d+)?$/.test(m);
 const isSarama = (m: string) => /^github\.com\/(?:IBM|Shopify)\/sarama$/.test(m);
@@ -92,6 +116,10 @@ const HANDLE_METHODS: [RegExp, Set<string>][] = [
 ];
 const isHandle = (module: string, method: string | undefined) => !!method && HANDLE_METHODS.some(([re, ms]) => re.test(module) && ms.has(method));
 
+/** database/sql driver name -> module, for drivers with their own db system; the others are `db:sql`. */
+const SQL_DRIVER_MODULES: Record<string, string> = {};
+const isElastic = (m: string) => /^github\.com\/elastic\/go-elasticsearch(?:\/v\d+)?$/.test(m);
+
 /** Package name heuristic for an import path. */
 export function goPackageName(path: string): string {
   const segs = path.split("/").filter(Boolean);
@@ -102,15 +130,17 @@ export function goPackageName(path: string): string {
   return last || path;
 }
 
-type Framework = "gin" | "chi" | "echo" | "nethttp" | "mux";
-
 interface RouterSem {
   kind: "router";
   fw: Framework;
-  /** Prefix accumulated through Group/Route (Phase 2 Resolved). */
+  /** Where the router comes from (see go-index.ts); its absolute prefixes are GoProject.solve(origin). */
+  origin: string;
+  /** Prefix accumulated since the origin through Group/Route (Phase 2 Resolved). */
   prefix: Resolved;
-  /** Extra reason (prefix unknown). */
-  unknownPrefix?: string;
+  /** Fiber `app.Route("/x").Get(h)`: verbs take no path. */
+  fixed?: boolean;
+  /** gorilla/mux route under construction: `r.Path("/x").Methods("GET")`, finished by Handler / HandlerFunc. */
+  route?: { path: boolean; verbs: string[] };
 }
 type Sem =
   | RouterSem
@@ -132,15 +162,20 @@ interface Entry {
 /** GORM table of a chain: an explicit `Table("x")` argument, or a model struct name. */
 type GormTarget = { table: SyntaxNode } | { model: string };
 
-const emptyResolved = (): Resolved => ({ text: "", notes: [], problems: [], evidence: [] });
+/** Verb of a route whose method argument is not resolvable: reported as an inferred ANY. */
+const UNKNOWN_VERB = "?";
 
 const ROUTE_VERBS: Record<Framework, Record<string, string>> = {
   gin: { GET: "GET", POST: "POST", PUT: "PUT", PATCH: "PATCH", DELETE: "DELETE", HEAD: "HEAD", OPTIONS: "OPTIONS", Any: "ANY" },
   echo: { GET: "GET", POST: "POST", PUT: "PUT", PATCH: "PATCH", DELETE: "DELETE", HEAD: "HEAD", OPTIONS: "OPTIONS", CONNECT: "CONNECT", TRACE: "TRACE", Any: "ANY" },
   chi: { Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE", Head: "HEAD", Options: "OPTIONS", Connect: "CONNECT", Trace: "TRACE", Handle: "ANY", HandleFunc: "ANY" },
   nethttp: { Handle: "*", HandleFunc: "*" },
+  fiber: { Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE", Head: "HEAD", Options: "OPTIONS", Connect: "CONNECT", Trace: "TRACE", All: "ANY" },
   mux: {}, // gorilla/mux: methods come from a chained `.Methods(...)`, see onRouterCall
 };
+
+/** gorilla/mux calls that return the router or route with the same path. */
+const MUX_PASS_THROUGH = new Set(["StrictSlash", "SkipClean", "UseEncodedPath", "NewRoute", "Host", "Schemes", "Headers", "Queries", "Name"]);
 
 const HTTP_METHOD_CONSTS: Record<string, string> = {
   MethodGet: "GET", MethodPost: "POST", MethodPut: "PUT", MethodPatch: "PATCH", MethodDelete: "DELETE",
@@ -202,17 +237,85 @@ function fallbackFqn(short: string, module: string): string {
 
 const SCOPE_TYPES = new Set(["function_declaration", "method_declaration", "func_literal", "source_file"]);
 
+/** Smallest construct a declaration is visible in: its block, case, or the `if` / `for` / `switch` it initialises. */
+function blockOf(n: SyntaxNode): SyntaxNode {
+  let p = n.parent;
+  while (p && !SCOPE_TYPES.has(p.type) && !/^(?:block|\w+_case|(?:if|for|expression_switch|type_switch)_statement)$/.test(p.type)) p = p.parent;
+  return p ?? n.tree.rootNode;
+}
+
+/** In a closure or a loop. */
+function runsAgain(n: SyntaxNode): boolean {
+  for (let p = n.parent; p && !/^(?:function|method)_declaration$/.test(p.type); p = p.parent) if (p.type === "func_literal" || p.type === "for_statement") return true;
+  return false;
+}
+
 function scopeOf(n: SyntaxNode): SyntaxNode {
   let p = n.parent;
   while (p && !SCOPE_TYPES.has(p.type)) p = p.parent;
   return p ?? n.tree.rootNode;
 }
 
-function joinPrefix(a: Resolved, b: Resolved): Resolved {
-  const at = a.text.replace(/\/+$/, "");
-  const bt = b.text;
-  const text = !at ? bt : !bt || bt === "/" ? at || "/" : at + (bt.startsWith("/") ? "" : "/") + bt;
-  return { text, notes: [...a.notes, ...b.notes], problems: [...a.problems, ...b.problems], evidence: [...(a.evidence ?? []), ...(b.evidence ?? [])] };
+/** Router types: framework, and whether a value of the type can sit below a prefix its holder does not know. */
+function routerType(module: string | undefined, tn: string): { fw: Framework; group: boolean } | undefined {
+  if (!module) return undefined;
+  if (module === GIN) return tn === "Engine" ? { fw: "gin", group: false } : tn === "RouterGroup" || tn === "IRouter" || tn === "IRoutes" ? { fw: "gin", group: true } : undefined;
+  if (isEcho(module)) return tn === "Echo" ? { fw: "echo", group: false } : tn === "Group" ? { fw: "echo", group: true } : undefined;
+  if (isChi(module)) return tn === "Router" || tn === "Mux" ? { fw: "chi", group: true } : undefined;
+  if (isMux(module)) return tn === "Router" ? { fw: "mux", group: true } : undefined;
+  if (isFiber(module)) return tn === "App" ? { fw: "fiber", group: false } : tn === "Router" || tn === "Group" ? { fw: "fiber", group: true } : undefined;
+  if (module === NETHTTP) return tn === "ServeMux" ? { fw: "nethttp", group: false } : undefined;
+  return undefined;
+}
+
+/** Separates the router prefix from the route path while both are expanded together. */
+const SPLIT = "\u0004";
+
+const unknownPrefix = (tn: string) => `${tn} parameter: router prefix not tracked across functions`;
+
+/** Framework of a router factory `pkg.Fn(...)`. */
+function routerFactory(module: string, fn: string): Framework | undefined {
+  if (module === GIN && (fn === "Default" || fn === "New")) return "gin";
+  if (isEcho(module) && fn === "New") return "echo";
+  if (isChi(module) && (fn === "NewRouter" || fn === "NewMux")) return "chi";
+  if (isMux(module) && fn === "NewRouter") return "mux";
+  if (isFiber(module) && fn === "New") return "fiber";
+  if (module === NETHTTP && fn === "NewServeMux") return "nethttp";
+  return undefined;
+}
+
+const ROUTER_MODULE: Record<Framework, string> = {
+  gin: GIN, echo: "github.com/labstack/echo/v4", chi: "github.com/go-chi/chi/v5", mux: "github.com/gorilla/mux", fiber: "github.com/gofiber/fiber/v2", nethttp: NETHTTP,
+};
+
+/** Fiber path syntax: `:id<int>`, `:id?`, `:from-:to`, `+`. */
+function fiberPath(p: string): string {
+  return p.replace(/:([A-Za-z_]\w*)(?:<[^>]*>)?\??/g, "{$1}").replace(/(^|\/)\+(?=\/|$)/g, "$1*").replace(/(^|\/)\*\d+(?=\/|$)/g, "$1*");
+}
+
+/** `string` parameters of a function: position -> name. */
+function stringParams(fn: SyntaxNode): Map<number, string> {
+  const out = new Map<number, string>();
+  let i = 0;
+  for (const p of named(fn.childForFieldName("parameters"))) {
+    const names = p.childrenForFieldName("name");
+    const isString = p.type === "parameter_declaration" && p.childForFieldName("type")?.text === "string";
+    for (const nm of names) {
+      if (nm && isString) out.set(i, nm.text);
+      i++;
+    }
+    if (!names.length) i++;
+  }
+  return out;
+}
+
+/** Expression inside a literal_element. */
+const element = (n: SyntaxNode): SyntaxNode => (n.type === "literal_element" ? (n.namedChild(0) ?? n) : n);
+
+/** Name of the type declaration around a struct field. */
+function enclosingType(n: SyntaxNode): string | undefined {
+  for (let p = n.parent; p; p = p.parent) if (p.type === "type_spec") return p.childForFieldName("name")?.text;
+  return undefined;
 }
 
 // ------------------------------------------------------------------ GORM naming
@@ -318,18 +421,209 @@ function packageTableNames(ctx: ExtractContext, abs: string): Map<string, string
 
 // ------------------------------------------------------------------ extractor
 
+const PARSER = await createParser("go");
+
+const hookImports = new WeakMap<SitterFile, Map<string, string>>();
+
+/** Local name -> import path of a file. Packages of the scan use the name in their `package` clause. */
+function fileImports(f: SitterFile): Map<string, string> {
+  let m = hookImports.get(f);
+  if (m) return m;
+  m = new Map();
+  for (const spec of f.nodesOfType("import_spec")) {
+    const pathNode = spec.childForFieldName("path");
+    const module = pathNode ? f.stringLiteral(pathNode) : undefined;
+    const local = module && importLocal(f, spec, module);
+    if (module && local) m.set(local, module);
+  }
+  hookImports.set(f, m);
+  return m;
+}
+
+function importLocal(f: SitterFile, spec: SyntaxNode, module: string): string | undefined {
+  const alias = spec.childForFieldName("name")?.text;
+  if (alias) return alias === "_" || alias === "." ? undefined : alias;
+  const proj = goProject(f.ctx);
+  const dir = proj.dirOf(module, f.abs);
+  return (dir && proj.packageName(dir)) ?? goPackageName(module);
+}
+
+/** `name` is a parameter or local of a function around `at` (package-level names excluded). */
+function isLocalName(f: SitterFile, name: string, at: SyntaxNode): boolean {
+  for (let s: SyntaxNode | null = at.parent; s; s = s.parent) {
+    if (s.type !== "function_declaration" && s.type !== "method_declaration" && s.type !== "func_literal") continue;
+    for (const d of f.nodesOfType(["parameter_declaration", "variadic_parameter_declaration", "short_var_declaration", "var_spec", "const_spec", "range_clause"], s)) {
+      const names = d.type === "short_var_declaration" || d.type === "range_clause" ? named(d.childForFieldName("left")) : d.childrenForFieldName("name");
+      if (names.some((n) => n?.text === name)) return true;
+    }
+  }
+  return false;
+}
+
+/** String constants declared in another file of the package (`Prefix`) or in another package of the scan (`events.Created`). */
+const HOOKS: SitterHooks = {
+  resolve(file, node) {
+    const n = file.unwrap(node);
+    if (goProject(file.ctx).marking) {
+      const value = goFiles.get(file)?.paramValue(n);
+      if (value) return value;
+    }
+    let dir: string | undefined;
+    let name: string;
+    if (n.type === "identifier") {
+      if (file.constNode(n.text)) return undefined;
+      dir = dirname(file.abs);
+      name = n.text;
+    } else if (n.type === "selector_expression" && n.childForFieldName("operand")?.type === "identifier") {
+      const module = fileImports(file).get(n.childForFieldName("operand")!.text);
+      if (!module) return undefined;
+      dir = goProject(file.ctx).dirOf(module, file.abs);
+      name = n.childForFieldName("field")?.text ?? "";
+    } else return undefined;
+    const value = dir ? goProject(file.ctx).constant(dir, name) : undefined;
+    if (value === undefined || isLocalName(file, n.type === "identifier" ? name : n.childForFieldName("operand")!.text, n)) return undefined;
+    return { text: value, notes: [`const ${n.text}`], problems: [], evidence: [] };
+  },
+};
+
+/** Extractor state per file, for string parameters in route paths. */
+const goFiles = new WeakMap<SitterFile, GoFile>();
+const projects = new WeakMap<ExtractContext, GoProject>();
+const routed = new WeakSet<GoProject>();
+
+function goProject(ctx: ExtractContext): GoProject {
+  let p = projects.get(ctx);
+  if (!p) projects.set(ctx, (p = new GoProject(ctx)));
+  return p;
+}
+
+const ROUTER_IMPORT = /"(?:github\.com\/(?:gin-gonic\/gin|go-chi\/chi(?:\/v\d+)?|labstack\/echo(?:\/v\d+)?|gorilla\/mux|gofiber\/fiber(?:\/v\d+)?))"|ServeMux\b/;
+
+/**
+ * Router flow over the whole scan, computed before the first file is extracted.
+ * Files take part in router flow when they import a router framework, share a package with such a file, or
+ * import such a package (two levels up).
+ */
+function trackRouters(ctx: ExtractContext): GoProject {
+  const proj = goProject(ctx);
+  if (routed.has(proj)) return proj;
+  routed.add(proj);
+  const texts = new Map<string, string>();
+  for (const abs of ctx.files) {
+    if (!abs.endsWith(".go") || abs.endsWith("_test.go")) continue;
+    try {
+      texts.set(abs, ctx.readText(abs));
+    } catch {
+      // unreadable: reported by the registry
+    }
+  }
+  const dirs = new Set<string>();
+  for (const [abs, src] of texts) {
+    if (ROUTER_IMPORT.test(src)) dirs.add(dirname(abs));
+    for (const m of src.matchAll(/\bsql\.Open\(\s*(?:"(\w+)")?|\bclickhouse\.(OpenDB)\(/g)) proj.sqlDriver(ctx.serviceOf(abs), m[2] ? "clickhouse" : (m[1] ?? "?"));
+  }
+  if (!dirs.size) return proj;
+  const imports = new Map<string, string[]>();
+  for (const [abs, src] of texts) {
+    const own: string[] = [];
+    for (const m of src.matchAll(/^\s*(?:import\s+)?(?:[\w.]+\s+)?"([^"\s]+)"\s*(?:\/\/.*)?$/gm)) {
+      const d = proj.dirOf(m[1], abs);
+      if (d) own.push(d);
+    }
+    imports.set(abs, own);
+  }
+  for (let level = 0; level < 2; level++) {
+    const add: string[] = [];
+    for (const [abs, own] of imports) if (own.some((d) => dirs.has(d))) add.push(dirname(abs));
+    for (const d of add) dirs.add(d);
+  }
+  // packages that are only imported matter for their declarations (handler structs)
+  const declared = new Set(dirs);
+  for (const [abs, own] of imports) if (dirs.has(dirname(abs))) for (const d of own) declared.add(d);
+  const files: GoFile[] = [];
+  try {
+    for (const [abs, src] of texts) {
+      if (!declared.has(dirname(abs))) continue;
+      const tree = PARSER.parse(src);
+      if (tree) files.push(new GoFile(new SitterFile(ctx, abs, ctx.relPath(abs), src, "go", tree, HOOKS), ctx, abs, proj));
+    }
+    const each = (within: Set<string>, cb: (g: GoFile) => void) => {
+      for (const g of files) {
+        if (!within.has(dirname(g.f.abs))) continue;
+        try {
+          cb(g);
+        } catch {
+          // odd input: this file contributes no declarations or router flow
+        }
+      }
+    };
+    each(declared, (g) => g.declareTypes());
+    each(dirs, (g) => g.recordServers());
+    each(dirs, (g) => g.recordFlow());
+    each(dirs, (g) => g.recordUses());
+    // files outside the router packages: any mention counts as a use
+    const makers = new Map<string, string[]>();
+    for (const k of proj.makers) if (!proj.usedMakers.has(k)) push(makers, k.replace(/^.*[#.]/, ""), k);
+    if (makers.size) {
+      const mention = new RegExp(`\\.(${[...makers.keys()].join("|")})\\b`, "g");
+      for (const [abs, src] of texts) if (!dirs.has(dirname(abs))) for (const m of src.matchAll(mention)) for (const k of makers.get(m[1]) ?? []) proj.usedMakers.add(k);
+    }
+    proj.finish();
+  } finally {
+    for (const g of files) g.f.tree.delete();
+  }
+  return proj;
+}
+
+function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
+  const l = m.get(k);
+  if (l) l.push(v);
+  else m.set(k, [v]);
+}
+
+function emptyFacts(abs: string, rel: string, service: string): LangFileFacts {
+  return {
+    file: abs, rel, service, language: "go",
+    imports: [], bindings: [], creations: [], calls: [],
+    routes: [], httpCalls: [], producers: [], consumers: [], rpcServers: [], rpcCalls: [],
+  };
+}
+
 registerLanguage({
   id: "go",
   extensions: [".go"],
   grammar: "go",
+  hooks: HOOKS,
   extractFile({ file, abs, rel, service, ctx }): LangFileFacts {
-    return new GoFile(file, ctx, abs).run({
-      file: abs, rel, service, language: "go",
-      imports: [], bindings: [], creations: [], calls: [],
-      routes: [], httpCalls: [], producers: [], consumers: [], rpcServers: [], rpcCalls: [],
-    });
+    return new GoFile(file, ctx, abs, trackRouters(ctx)).run(emptyFacts(abs, rel, service));
   },
 });
+
+/** Declaration or assignment of a variable, for the values a router variable can hold (reaching.ts). */
+interface VarWrite extends Write {
+  /** Block the variable is declared in; undefined for a plain assignment. */
+  block?: SyntaxNode;
+  entry?: Entry;
+  /** Expression assigned. */
+  value?: SyntaxNode;
+  /** `var g *gin.RouterGroup` / `g = nil`: no router yet. */
+  empty?: boolean;
+  /** Declarations: visible from `from` to the end of the block; and all writes of the variable. */
+  span?: { from: number; start: number; end: number };
+  own?: VarWrite[];
+}
+
+/** Local declaration of a name, for type lookups. */
+interface LocalDecl {
+  name: string;
+  at: number;
+  type?: SyntaxNode;
+  value?: SyntaxNode;
+  /** Declared in the parameter list. */
+  param?: boolean;
+  /** Variable of `for k, v := range x`. */
+  range?: { clause: SyntaxNode; index: number };
+}
 
 class GoFile {
   /** import local name -> module */
@@ -344,11 +638,26 @@ class GoFile {
   private hasGrpc = false;
   private creationNodes = new Set<number>();
 
+  /** Collecting router flow (trackRouters) instead of extracting facts. */
+  private recording = false;
+  private readonly dir: string;
+  private readonly locals = new Map<number, LocalDecl[]>();
+  private readonly writes = new Map<string, VarWrite[]>();
+
   constructor(
-    private readonly f: SitterFile,
+    readonly f: SitterFile,
     private readonly ctx: ExtractContext,
     private readonly abs: string,
-  ) {}
+    private readonly proj: GoProject,
+  ) {
+    this.dir = dirname(abs);
+    goFiles.set(f, this);
+  }
+
+  recordFlow() {
+    this.recording = true;
+    this.run(emptyFacts(this.abs, this.f.rel, ""));
+  }
 
   run(facts: LangFileFacts): LangFileFacts {
     this.facts = facts;
@@ -360,7 +669,7 @@ class GoFile {
       if (!module) continue;
       const nameNode = spec.childForFieldName("name");
       const alias = nameNode?.text;
-      const local = alias && alias !== "_" && alias !== "." ? alias : alias ? undefined : goPackageName(module);
+      const local = importLocal(f, spec, module);
       facts.imports.push({ module, kind: alias === "_" ? "side-effect" : "namespace", ...(local ? { local } : {}), importedName: "*", loc: f.loc(spec) });
       if (local) this.imports.set(local, module);
       if (module === GRPC) this.hasGrpc = true;
@@ -368,6 +677,9 @@ class GoFile {
     // pass 1: declarations, params, struct fields (document order)
     f.walk((n) => {
       switch (n.type) {
+        case "return_statement":
+          if (this.recording) this.recordReturn(n);
+          break;
         case "short_var_declaration":
         case "assignment_statement": {
           const l = named(n.childForFieldName("left"));
@@ -375,15 +687,18 @@ class GoFile {
           if (r.length === l.length) l.forEach((nm, i) => this.declare(nm, r[i], n));
           else if (r.length === 1 && l.length > 1) this.declare(l[0], r[0], n);
           // `r.coll = db.Collection("users")`
+          if (this.recording && n.type === "short_var_declaration" && r.length === l.length) l.forEach((nm, i) => this.recordElements(nm, r[i]));
           if (n.type === "assignment_statement" && r.length === l.length) {
             l.forEach((nm, i) => {
               if (nm.type === "selector_expression") this.fieldHandle(nm.childForFieldName("field")?.text, r[i], n);
+              if (this.recording) this.recordAssign(nm, r[i]);
             });
           }
           break;
         }
         case "composite_literal": {
           // `&repo{coll: db.Collection("users")}` (local struct types only)
+          if (this.recording) this.recordFields(n);
           if (n.childForFieldName("type")?.type === "qualified_type") break;
           const obj = f.objectEntries(n);
           if (obj) for (const [k, v] of obj.entries) this.fieldHandle(k, v, n);
@@ -395,14 +710,19 @@ class GoFile {
           const type = n.childForFieldName("type");
           if (vals.length === names.length) names.forEach((nm, i) => this.declare(nm, vals[i], n));
           else if (vals.length === 1 && names.length > 1) this.declare(names[0], vals[0], n);
-          else if (!vals.length && type) for (const nm of names) this.declareTyped(nm.text, type, scopeOf(n), n.endIndex);
+          else if (!vals.length && type) for (const nm of names) this.declareTyped(nm.text, type, scopeOf(n), n.endIndex, this.varOrigin(nm), n);
+          if (this.recording && scopeOf(n).type !== "source_file") names.forEach((nm, i) => vals[i] && this.recordElements(nm, vals[i]));
+          if (this.recording && scopeOf(n).type === "source_file") names.forEach((nm, i) => vals[i] && this.recordAssign(nm, vals[i]));
           break;
         }
         case "parameter_declaration": {
           const type = n.childForFieldName("type");
           const fn = n.parent?.parent;
           if (!type || !fn || !SCOPE_TYPES.has(fn.type)) break;
-          for (const nm of n.childrenForFieldName("name")) if (nm) this.declareTyped(nm.text, type, fn, fn.startIndex);
+          const isParam = fn.childForFieldName("parameters")?.id === n.parent!.id;
+          for (const nm of n.childrenForFieldName("name")) {
+            if (nm) this.declareTyped(nm.text, type, fn, fn.startIndex, isParam ? this.paramOrigin(fn, nm) : `L:${this.abs}:${nm.startIndex}`);
+          }
           break;
         }
         case "field_declaration": {
@@ -410,7 +730,7 @@ class GoFile {
           if (!type) break;
           for (const nm of n.childrenForFieldName("name")) {
             if (!nm) continue;
-            const e = this.typedEntry(nm.text, type);
+            const e = this.typedEntry(nm.text, type, `F:${this.dir}#${enclosingType(n) ?? ""}.${nm.text}`);
             const prev = this.fields.get(nm.text);
             if (prev === undefined) this.fields.set(nm.text, e ?? null);
             else if (prev && (!e || e.fact.module !== prev.fact.module || e.fact.ctorName !== prev.fact.ctorName)) this.fields.set(nm.text, null);
@@ -423,6 +743,7 @@ class GoFile {
       const prev = this.fields.get(name);
       if (h && (prev === undefined || (prev && prev.fact.module === h.fact.module))) this.fields.set(name, h);
     }
+    this.settle();
     // pass 2: calls, composite literals
     f.walk((n) => {
       if (n.type === "call_expression") this.onCall(n);
@@ -444,6 +765,8 @@ class GoFile {
 
   /** Binding visible at `node` for `name` (innermost scope, latest declaration before node). */
   lookup(name: string, node: SyntaxNode): Entry | undefined {
+    const held = this.routerValue(name, node);
+    if (held) return held.entry;
     for (let s: SyntaxNode | null = node; s; s = s.parent) {
       if (!SCOPE_TYPES.has(s.type)) continue;
       const list = this.scopes.get(s.id)?.get(name);
@@ -458,24 +781,93 @@ class GoFile {
     return undefined;
   }
 
+  /** Record a write, in document order. */
+  private write(name: string, w: VarWrite) {
+    let list = this.writes.get(name);
+    if (!list) this.writes.set(name, (list = []));
+    if (w.block) w.span = { from: w.node.id === w.block.id ? w.block.startIndex : w.node.endIndex, start: w.block.startIndex, end: w.block.endIndex };
+    // `g, err := f()` in the block that declares g assigns it
+    const decl = this.declaredAt(list, w.node.startIndex);
+    const target = decl && (!w.block || decl.block!.id === w.block.id) ? decl : w.block ? w : undefined;
+    if (!target) return;
+    if (target !== w) w.span = undefined;
+    (target.own ??= []).push(w);
+    list.push(w);
+  }
+
+  /**
+   * Routers derived in a closure or a loop (`f := func() { k := g.Group("/x") }`) depend on writes further down:
+   * evaluated again once all are known.
+   */
+  private settle() {
+    const all = [...this.writes.values()];
+    if (!all.some((l) => l.some((w) => (w.own?.length ?? 0) > 1 && w.own!.some((o) => o.entry?.sem?.kind === "router")))) return;
+    const again = all.flat().filter((w) => w.value && w.entry?.sem?.kind === "router" && runsAgain(w.node));
+    for (const w of again.sort((a, b) => a.node.startIndex - b.node.startIndex)) {
+      const v = this.f.unwrap(w.value!);
+      const sem = v.type === "identifier" ? this.lookup(v.text, w.node)?.sem : this.routerOf(v);
+      if (sem?.kind === "router") w.entry!.sem = sem;
+    }
+  }
+
+  /** The declaration visible at a position: the innermost block. */
+  private declaredAt(list: VarWrite[], at: number): VarWrite | undefined {
+    let best: VarWrite | undefined;
+    for (const w of list) {
+      const s = w.span;
+      if (s && s.from <= at && at < s.end && (!best || s.start >= best.span!.start)) best = w;
+    }
+    return best;
+  }
+
+  /** Router variable written more than once: the value, or the join of the values, that reach `node`. */
+  private routerValue(name: string, node: SyntaxNode): { entry?: Entry } | undefined {
+    const all = this.writes.get(name);
+    if (!all || all.length < 2 || !all.some((w) => w.entry?.sem?.kind === "router")) return undefined;
+    const decl = this.declaredAt(all, node.startIndex);
+    const own = decl?.own;
+    if (!decl || !own) return undefined;
+    if (own.length === 1) return { entry: decl.entry };
+    if (!own.some((w) => w.entry?.sem?.kind === "router")) return undefined;
+    const reach = reachingWrites(decl.block!, own, node).filter((w) => !w.empty);
+    if (!reach.length) return undefined;
+    if (reach.length === 1 && reach[0].entry) return { entry: reach[0].entry };
+    const first = reach.find((w) => w.entry?.sem?.kind === "router") ?? own.find((w) => w.entry?.sem?.kind === "router");
+    const sem = first?.entry?.sem;
+    if (!first || sem?.kind !== "router") return { entry: reach[reach.length - 1].entry };
+    const alts = reach.map((w) => {
+      const s = w.entry?.sem;
+      if (s?.kind === "router") return s;
+      const origin = `U:${this.abs}:${w.node.startIndex}`;
+      this.proj.note(origin, sem.fw, `${name} is assigned a router that is not statically known`);
+      return { origin, prefix: emptyResolved() };
+    });
+    const joined: RouterSem = { ...sem, origin: this.proj.join(alts, `${name} holds one of several routers`), prefix: emptyResolved() };
+    return { entry: { ...first.entry!, sem: joined } };
+  }
+
   private declare(nameNode: SyntaxNode, value: SyntaxNode, stmt: SyntaxNode) {
     if (nameNode.type !== "identifier" || nameNode.text === "_") return;
     const name = nameNode.text;
     const scope = scopeOf(stmt);
     const entry = this.entryFor(name, value, stmt);
+    const assigns = stmt.type === "assignment_statement";
+    this.write(name, { node: stmt, ...(assigns ? {} : { block: blockOf(stmt) }), ...(entry ? { entry, value } : {}), ...(this.f.unwrap(value).type === "nil" ? { empty: true } : {}) });
     // `x = ...` re-assignment to a non-binding value keeps outer bindings only for `:=` / var
     if (!entry && stmt.type === "assignment_statement") return;
     this.setScoped(scope, name, stmt.endIndex, entry ?? null);
   }
 
-  private declareTyped(name: string, type: SyntaxNode, scope: SyntaxNode, at: number) {
+  /** `decl`: a `var` statement; without it a parameter of `scope`. */
+  private declareTyped(name: string, type: SyntaxNode, scope: SyntaxNode, at: number, origin: string, decl?: SyntaxNode) {
     if (name === "_") return;
-    const e = this.typedEntry(name, type);
+    const e = this.typedEntry(name, type, origin);
+    this.write(name, decl ? { node: decl, block: blockOf(decl), ...(e ? { entry: e } : {}), empty: true } : { node: scope, block: scope, ...(e ? { entry: e } : {}) });
     this.setScoped(scope, name, at, e ?? null);
   }
 
   /** Entry for a declared type `*pkg.T` / `pkg.T`. */
-  private typedEntry(name: string, type: SyntaxNode): Entry | undefined {
+  private typedEntry(name: string, type: SyntaxNode, origin: string): Entry | undefined {
     let t = type;
     while (t.type === "pointer_type" || t.type === "parenthesized_type") t = named(t)[0] ?? t;
     if (t.type !== "qualified_type") return undefined;
@@ -483,23 +875,21 @@ class GoFile {
     const tn = t.childForFieldName("name")?.text;
     const module = pkg ? this.imports.get(pkg) : undefined;
     if (!module || !tn) return undefined;
-    const fact: LangBindingFact = { name, module, importedName: tn, ctorName: tn, ctorArgs: [], origin: "inject" };
-    return { fact, sem: this.typeSem(module, tn) };
+    const fact: LangBindingFact = { name, module: this.sqlModule(module), importedName: tn, ctorName: tn, ctorArgs: [], origin: "inject" };
+    return { fact, sem: this.typeSem(module, tn, origin) };
   }
 
-  private typeSem(module: string, tn: string): Sem | undefined {
-    const unknown = (fw: Framework): RouterSem => ({ kind: "router", fw, prefix: emptyResolved(), unknownPrefix: `${tn} parameter: router prefix not tracked across functions` });
-    if (module === GIN) {
-      if (tn === "Engine") return { kind: "router", fw: "gin", prefix: emptyResolved() };
-      if (tn === "RouterGroup" || tn === "IRouter" || tn === "IRoutes") return unknown("gin");
-    }
-    if (isEcho(module)) {
-      if (tn === "Echo") return { kind: "router", fw: "echo", prefix: emptyResolved() };
-      if (tn === "Group") return unknown("echo");
-    }
-    if (isChi(module) && (tn === "Router" || tn === "Mux")) return unknown("chi");
-    if (isMux(module) && tn === "Router") return unknown("mux");
-    if (module === NETHTTP && tn === "ServeMux") return { kind: "router", fw: "nethttp", prefix: emptyResolved() };
+  /** Router held by a variable / field / parameter of a router type. */
+  private routerAt(origin: string, module: string | undefined, tn: string): RouterSem | undefined {
+    const rt = routerType(module, tn);
+    if (!rt) return undefined;
+    if (this.recording) this.proj.note(origin, rt.fw, rt.group ? unknownPrefix(tn) : undefined);
+    return { kind: "router", fw: rt.fw, origin, prefix: emptyResolved() };
+  }
+
+  private typeSem(module: string, tn: string, origin: string): Sem | undefined {
+    const router = this.routerAt(origin, module, tn);
+    if (router) return router;
     if (module === NETHTTP && tn === "Client") return { kind: "httpClient" };
     if (module === KAFKAGO && tn === "Reader") return { kind: "kafkaReader" };
     if (module === KAFKAGO && tn === "Writer") return { kind: "kafkaWriter" };
@@ -531,41 +921,53 @@ class GoFile {
       if (!module) return undefined;
       const fact: LangBindingFact = { name, module, importedName: tn, ctorName: tn, ctorArgs: [f.view(v)], origin: "new" };
       this.creation(fact, v, true);
-      return { fact, sem: this.typeSem(module, tn) };
+      return { fact, sem: this.typeSem(module, tn, `A:${this.abs}:${v.startIndex}`) };
     }
     if (v.type === "identifier") {
       const src = this.lookup(v.text, stmt);
-      if (!src || src.fact.origin === "import") return undefined;
+      if (!src) return this.routerEntry(name, v);
+      if (src.fact.origin === "import") return undefined;
       return { fact: { ...src.fact, name, origin: "alias" }, sem: src.sem };
     }
+    if (v.type === "index_expression") return this.routerEntry(name, v);
     if (v.type === "selector_expression") {
       // http.DefaultClient
       const ch = f.chain(v);
       if (ch && ch.path.length === 1 && this.lookupImport(ch.root, stmt) === NETHTTP && ch.path[0] === "DefaultClient") {
         return { fact: { name, module: NETHTTP, importedName: "DefaultClient", ctorName: "DefaultClient", ctorArgs: [], origin: "factory" }, sem: { kind: "httpClient" } };
       }
-      return undefined;
+      return this.routerEntry(name, v);
     }
     if (v.type !== "call_expression") return undefined;
     const handle = this.handleEntry(v, stmt, name);
     if (handle) return handle;
     const c = f.call(v);
-    if (!c?.chain) return undefined;
+    if (!c?.chain) return this.routerEntry(name, v);
     const root = this.lookup(c.chain.root, stmt);
-    if (!root) return undefined;
+    if (!root) return this.routerEntry(name, v);
     const args = c.args.map((a) => f.view(a));
     if (root.fact.origin === "import") {
       if (!c.chain.path.length) return undefined;
       let ctorName = c.chain.path[c.chain.path.length - 1];
       if (this.isAzureOpenAI(root.fact.module, ctorName, c.args, stmt)) ctorName = "AzureOpenAI";
-      const fact: LangBindingFact = { name, module: root.fact.module, importedName: c.chain.path[0], ctorName, ctorArgs: args, origin: "factory" };
+      const driver = root.fact.module === "database/sql" && ctorName === "Open" && c.args[0] ? f.resolve(c.args[0]).text : undefined;
+      const fact: LangBindingFact = { name, module: this.sqlModule(root.fact.module, driver), importedName: c.chain.path[0], ctorName, ctorArgs: args, origin: "factory" };
       this.creation(fact, v, false);
-      return { fact, sem: this.factorySem(root.fact.module, c.chain.path, v) };
+      return { fact, sem: this.factorySem(root.fact.module, c.chain.path, v) ?? this.routerOf(v) };
     }
     // derived from a bound value
     const fact: LangBindingFact = { ...root.fact, name, origin: "derived" };
     const gorm = isGorm(root.fact.module) ? (this.gormChainTarget(v, stmt) ?? root.gorm) : undefined;
-    return { fact, sem: this.derivedSem(root, c.chain.path, c.args, v), ...(gorm ? { gorm } : {}) };
+    return { fact, sem: this.routerOf(v), ...(gorm ? { gorm } : {}) };
+  }
+
+  /**
+   * database/sql handles of a warehouse driver get the module of that driver: known for `sql.Open("snowflake", dsn)`,
+   * and for a typed `*sql.DB` when it is the only driver the service opens.
+   */
+  private sqlModule(module: string, driver?: string): string {
+    if (module !== "database/sql") return module;
+    return SQL_DRIVER_MODULES[driver ?? this.proj.onlySqlDriver(this.ctx.serviceOf(this.abs)) ?? ""] ?? module;
   }
 
   /**
@@ -757,11 +1159,8 @@ class GoFile {
   private factorySem(module: string, path: string[], call: SyntaxNode): Sem | undefined {
     const fn = path[path.length - 1];
     if (path.length !== 1) return undefined;
-    if (module === GIN && (fn === "Default" || fn === "New")) return { kind: "router", fw: "gin", prefix: emptyResolved() };
-    if (isEcho(module) && fn === "New") return { kind: "router", fw: "echo", prefix: emptyResolved() };
-    if (isChi(module) && (fn === "NewRouter" || fn === "NewMux")) return { kind: "router", fw: "chi", prefix: emptyResolved() };
-    if (isMux(module) && fn === "NewRouter") return { kind: "router", fw: "mux", prefix: emptyResolved() };
-    if (module === NETHTTP && fn === "NewServeMux") return { kind: "router", fw: "nethttp", prefix: emptyResolved() };
+    const fw = routerFactory(module, fn);
+    if (fw) return this.allocated(fw, call);
     if (module === KAFKAGO && fn === "NewReader") return { kind: "kafkaReader" };
     if (module === KAFKAGO && fn === "NewWriter") return { kind: "kafkaWriter" };
     if (isSarama(module) && (fn === "NewConsumer" || fn === "NewConsumerFromClient")) return { kind: "saramaConsumer" };
@@ -769,52 +1168,129 @@ class GoFile {
     if (isConfluent(module) && fn === "NewConsumer") return { kind: "confluentConsumer" };
     const m = /^New(\w+)Client$/.exec(fn);
     if (m && this.isStubModule(module, m[1])) return { kind: "grpcClient", short: m[1], module };
-    void call;
     return undefined;
   }
 
-  private derivedSem(root: Entry, path: string[], args: SyntaxNode[], call: SyntaxNode): Sem | undefined {
-    const sem = root.sem;
-    if (!sem || sem.kind !== "router") return undefined;
-    if (path.length === 1) return this.groupOf(sem, path[0], args, call);
-    // chains such as `r.PathPrefix("/api").Subrouter()`: fold each call of the chain
-    return call.type === "call_expression" ? this.routerOf(call) : undefined;
+  private allocated(fw: Framework, call: SyntaxNode): RouterSem {
+    const origin = `A:${this.abs}:${call.startIndex}`;
+    if (this.recording) this.proj.note(origin, fw);
+    return { kind: "router", fw, origin, prefix: emptyResolved() };
   }
 
   /** Router produced by `<router>.<method>(args)` (Group / Route / With), or undefined. */
-  private groupOf(sem: RouterSem, method: string, args: SyntaxNode[], call: SyntaxNode): RouterSem | undefined {
-    void call;
-    if ((sem.fw === "gin" || sem.fw === "echo") && method === "Group" && args[0]) {
-      return { ...sem, prefix: joinPrefix(sem.prefix, this.f.resolve(args[0])) };
+  private groupOf(sem: RouterSem, method: string, args: SyntaxNode[]): RouterSem | undefined {
+    // gin and fiber registration methods return the router: `r.Use(mw).GET("/a", h).GET("/b", h)`
+    if ((sem.fw === "gin" || sem.fw === "fiber") && (method === "Use" || method in ROUTE_VERBS[sem.fw])) return sem;
+    const below = (a: SyntaxNode): RouterSem => ({ ...sem, prefix: joinPrefix(sem.prefix, this.path(a)) });
+    switch (sem.fw) {
+      case "gin":
+      case "echo":
+        return method === "Group" && args[0] ? below(args[0]) : undefined;
+      case "chi":
+        if (method === "With" || method === "Group") return sem;
+        return method === "Route" && args[0] ? below(args[0]) : undefined;
+      case "mux":
+        if (method === "PathPrefix" && args[0]) return below(args[0]);
+        if (method === "Subrouter") return { ...sem, route: undefined };
+        if (method === "Path" && args[0]) return { ...below(args[0]), route: { path: true, verbs: sem.route?.verbs ?? [] } };
+        if (method === "Methods") return { ...sem, route: { path: sem.route?.path ?? false, verbs: args.map((a) => this.httpMethod(a) ?? UNKNOWN_VERB) } };
+        return MUX_PASS_THROUGH.has(method) ? sem : undefined;
+      case "fiber":
+        if (method === "Group") return args[0] ? below(args[0]) : sem;
+        if (method !== "Route" && method !== "RouteChain") return undefined;
+        // v3 `app.Route("/x").Get(h)` / `app.RouteChain("/x").Get(h)`: a path chain whose verbs take handlers only
+        return args[0] ? { ...below(args[0]), ...(args.length === 1 ? { fixed: true } : {}) } : undefined;
+      default:
+        return undefined;
     }
-    if (sem.fw === "chi" && (method === "With" || method === "Group")) return sem;
-    if (sem.fw === "mux" && method === "PathPrefix" && args[0]) return { ...sem, prefix: joinPrefix(sem.prefix, this.f.resolve(args[0])) };
-    if (sem.fw === "mux" && method === "Subrouter") return sem;
-    if (sem.fw === "chi" && method === "Route" && args[0]) return { ...sem, prefix: joinPrefix(sem.prefix, this.f.resolve(args[0])) };
-    return undefined;
   }
 
-  /** Router denoted by an expression: bound identifier, or `x.Group("/p")` chains. */
+  /** Router denoted by an expression: variable, struct field, package variable, project function result, `x.Group("/p")` chain. */
   private routerOf(expr: SyntaxNode): RouterSem | undefined {
     const e = this.f.unwrap(expr);
+    if (e.type === "unary_expression" && /^[&*]/.test(e.text)) return this.routerOf(e.childForFieldName("operand")!);
     if (e.type === "identifier") {
       const s = this.lookup(e.text, e)?.sem;
-      return s?.kind === "router" ? s : undefined;
+      if (s) return s.kind === "router" ? s : undefined;
+      const d = this.localDecl(e.text, e);
+      if (!d) return this.packageVar(this.dir, e.text);
+      // `for _, g := range groups { g.GET(...) }`
+      const right = d.range?.index === 1 ? d.range.clause.childForFieldName("right") : undefined;
+      const c = right && this.collectionOf(right);
+      if (c) return this.elementOf(c, undefined);
+      return this.embeddedRouter(e);
     }
     if (e.type === "selector_expression") {
+      const operand = e.childForFieldName("operand");
+      const field = e.childForFieldName("field")?.text ?? "";
+      if (!operand) return undefined;
+      if (operand.type === "identifier") {
+        const module = this.lookupImport(operand.text, e);
+        if (module) {
+          const dir = this.proj.dirOf(module, this.abs);
+          return dir ? this.packageVar(dir, field) : undefined;
+        }
+      }
+      if (this.proj.routerFields.has(field)) {
+        const t = this.typeOf(operand);
+        const ft = this.proj.struct(t)?.fields.get(field);
+        if (t && ft) return this.routerAt(`F:${t.dir}#${t.name}.${field}`, ft.module, ft.name);
+      }
       const fe = this.fieldEntry(e);
-      return fe?.sem?.kind === "router" ? fe.sem : undefined;
+      return fe?.sem?.kind === "router" ? fe.sem : this.embeddedRouter(e);
+    }
+    if (e.type === "index_expression") {
+      const operand = e.childForFieldName("operand");
+      const c = operand && this.collectionOf(operand);
+      return c ? this.elementOf(c, e.childForFieldName("index") ?? undefined) : undefined;
     }
     if (e.type === "call_expression") {
       const fn = e.childForFieldName("function");
-      if (fn?.type !== "selector_expression") return undefined;
-      const operand = fn.childForFieldName("operand");
-      const method = fn.childForFieldName("field")?.text ?? "";
-      const inner = operand ? this.routerOf(operand) : undefined;
-      if (!inner) return undefined;
-      return this.groupOf(inner, method, this.f.call(e)?.args ?? [], e);
+      if (!fn) return undefined;
+      const name = fn.type === "selector_expression" ? (fn.childForFieldName("field")?.text ?? "") : fn.text;
+      if (fn.type === "selector_expression") {
+        const operand = fn.childForFieldName("operand");
+        if (operand?.type === "identifier") {
+          const module = this.lookupImport(operand.text, e);
+          const fw = module ? routerFactory(module, name) : undefined;
+          if (fw) return this.allocated(fw, e);
+        }
+        const inner = operand ? this.routerOf(operand) : undefined;
+        if (inner) {
+          const g = this.groupOf(inner, name, this.f.call(e)?.args ?? []);
+          if (g) return g;
+        }
+      }
+      if (!this.proj.routerResults.has(name)) return undefined;
+      const { funcs } = this.funcsOf(fn, (d) => !!routerType(d.result?.module, d.result?.name ?? ""));
+      const r = funcs.length === 1 ? funcs[0] : undefined;
+      return r?.result ? this.routerAt(`R:${r.key}`, r.result.module, r.result.name) : undefined;
     }
     return undefined;
+  }
+
+  /** Binding for `name := <expression>` when the expression is a router the generic binding rules do not see. */
+  private routerEntry(name: string, value: SyntaxNode): Entry | undefined {
+    const sem = this.routerOf(value);
+    if (!sem) return undefined;
+    return { fact: { name, module: ROUTER_MODULE[sem.fw], importedName: "Router", ctorName: "Router", ctorArgs: [], origin: "derived" }, sem };
+  }
+
+  private packageVar(dir: string, name: string): RouterSem | undefined {
+    const r = this.proj.vars.get(`${dir}#${name}`)?.router;
+    if (!r) return undefined;
+    const origin = `V:${dir}#${name}`;
+    if (this.recording) this.proj.note(origin, r.fw, r.unknown);
+    return { kind: "router", fw: r.fw, origin, prefix: emptyResolved() };
+  }
+
+  /** `s.GET(...)` where the type of `s` embeds a router. */
+  private embeddedRouter(e: SyntaxNode): RouterSem | undefined {
+    if (!this.proj.routerEmbeds.size) return undefined;
+    const t = this.typeOf(e);
+    const field = t && this.proj.routerEmbeds.get(`${t.dir}#${t.name}`);
+    const ft = field ? this.proj.struct(t)?.fields.get(field) : undefined;
+    return ft ? this.routerAt(`F:${t!.dir}#${t!.name}.${field}`, ft.module, ft.name) : undefined;
   }
 
   /** `recv.field` where `field` is a typed struct field (and `recv` is not itself bound). */
@@ -826,12 +1302,684 @@ class GoFile {
     return this.fields.get(field) ?? undefined;
   }
 
+  // ---------------------------------------------------------------- project types & functions
+
+  /** Latest declaration of a parameter or local visible at `at`. */
+  private localDecl(name: string, at: SyntaxNode): LocalDecl | undefined {
+    for (let s: SyntaxNode | null = at.parent; s; s = s.parent) {
+      if (!SCOPE_TYPES.has(s.type) || s.type === "source_file") continue;
+      let best: LocalDecl | undefined;
+      for (const d of this.localsOf(s)) if (d.name === name && d.at <= at.startIndex && (!best || d.at >= best.at)) best = d;
+      if (best) return best;
+    }
+    return undefined;
+  }
+
+  private isDeclared(name: string, at: SyntaxNode): boolean {
+    return !!this.localDecl(name, at);
+  }
+
+  /** Parameters and variables declared directly in a function scope. */
+  private readonly ranges = new Map<number, { node: SyntaxNode; env: Env; field(name: string): SyntaxNode | undefined }[] | null>();
+
+  private localsOf(scope: SyntaxNode): LocalDecl[] {
+    let out = this.locals.get(scope.id);
+    if (out) return out;
+    out = [];
+    const params = scope.childForFieldName("parameters");
+    for (const d of this.f.nodesOfType(["parameter_declaration", "variadic_parameter_declaration", "short_var_declaration", "var_spec", "range_clause"], scope)) {
+      if (scopeOf(d).id !== scope.id) continue;
+      if (d.type === "short_var_declaration" || d.type === "range_clause") {
+        const l = named(d.childForFieldName("left"));
+        const r = d.type === "range_clause" ? [] : named(d.childForFieldName("right"));
+        l.forEach((nm, i) => out!.push({ name: nm.text, at: d.endIndex, value: r.length === l.length || i === 0 ? r[i] : undefined, ...(d.type === "range_clause" ? { range: { clause: d, index: i } } : {}) }));
+      } else {
+        const names = d.childrenForFieldName("name").filter((x): x is SyntaxNode => !!x);
+        const vals = named(d.childForFieldName("value"));
+        const type = d.childForFieldName("type") ?? undefined;
+        names.forEach((nm, i) => out!.push({ name: nm.text, at: d.type === "var_spec" ? d.endIndex : scope.startIndex, type, value: vals[i], ...(d.type === "parameter_declaration" && d.parent?.id === params?.id ? { param: true } : {}) }));
+      }
+    }
+    this.locals.set(scope.id, out);
+    return out;
+  }
+
+  /** Named type of a type node: `T`, `*T`, `pkg.T`, `T[A]`. */
+  private typeRef(type: SyntaxNode | null | undefined): GoType | undefined {
+    let t = type ?? undefined;
+    for (let i = 0; t && i < 10; i++) {
+      if (t.type === "type_identifier") return { dir: this.dir, name: t.text };
+      if (t.type === "qualified_type") {
+        const module = this.imports.get(t.childForFieldName("package")?.text ?? "");
+        const name = t.childForFieldName("name")?.text;
+        if (!module || !name) return undefined;
+        const dir = this.proj.dirOf(module, this.abs);
+        return { module, name, ...(dir ? { dir } : {}) };
+      }
+      if (t.type === "generic_type") t = t.childForFieldName("type") ?? undefined;
+      else if (t.type === "pointer_type" || t.type === "parenthesized_type") t = named(t)[0];
+      else return undefined;
+    }
+    return undefined;
+  }
+
+  /** Static type of an expression, as far as declarations of the scan tell. */
+  private typeOf(expr: SyntaxNode, depth = 0): GoType | undefined {
+    if (depth > 8) return undefined;
+    const e = this.f.unwrap(expr);
+    switch (e.type) {
+      case "unary_expression":
+        return this.typeOf(e.childForFieldName("operand") ?? e, depth + 1);
+      case "composite_literal":
+        return this.typeRef(e.childForFieldName("type"));
+      case "type_assertion_expression":
+        return this.typeRef(e.childForFieldName("type"));
+      case "identifier": {
+        const d = this.localDecl(e.text, e);
+        if (d) return d.type ? this.typeRef(d.type) : d.value ? this.typeOf(d.value, depth + 1) : undefined;
+        return this.proj.vars.get(`${this.dir}#${e.text}`)?.type;
+      }
+      case "selector_expression": {
+        const operand = e.childForFieldName("operand");
+        const field = e.childForFieldName("field")?.text ?? "";
+        if (!operand) return undefined;
+        const module = operand.type === "identifier" ? this.lookupImport(operand.text, e) : undefined;
+        if (module) {
+          const dir = this.proj.dirOf(module, this.abs);
+          return dir ? this.proj.vars.get(`${dir}#${field}`)?.type : undefined;
+        }
+        return this.proj.struct(this.typeOf(operand, depth + 1))?.fields.get(field);
+      }
+      case "call_expression": {
+        const fn = e.childForFieldName("function");
+        if (fn?.type === "identifier" && fn.text === "new") return this.typeRef(named(e.childForFieldName("arguments"))[0]);
+        const { funcs } = fn ? this.funcsOf(fn, undefined, depth + 1) : { funcs: [] };
+        return funcs.length === 1 ? funcs[0].result : undefined;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Functions of the scan that `fn` (a callee or a function value) denotes. A method on an interface or on
+   * a value of unknown type yields, when `byName` is given, every method of the same module with that name
+   * that passes it; several such candidates are `weak`.
+   */
+  private funcsOf(fn: SyntaxNode, byName?: (d: GoFunc) => boolean, depth = 0): { funcs: GoFunc[]; weak?: boolean } {
+    const e = this.f.unwrap(fn);
+    const one = (d: GoFunc | undefined) => ({ funcs: d ? [d] : [] });
+    if (e.type === "identifier") return one(this.isDeclared(e.text, e) ? undefined : this.proj.funcs.get(`${this.dir}#${e.text}`));
+    if (e.type !== "selector_expression") return { funcs: [] };
+    const operand = e.childForFieldName("operand");
+    const name = e.childForFieldName("field")?.text ?? "";
+    if (!operand) return { funcs: [] };
+    const bound = operand.type === "identifier" ? this.lookup(operand.text, e) : undefined;
+    if (bound?.fact.origin === "import") {
+      const dir = this.proj.dirOf(bound.fact.module, this.abs);
+      return one(dir ? this.proj.funcs.get(`${dir}#${name}`) : undefined);
+    }
+    const t = this.typeOf(operand, depth);
+    if (t) {
+      const m = this.proj.method(t, name);
+      if (m) return { funcs: [m] };
+      if (!t.dir || (this.proj.struct(t) && !this.proj.struct(t)!.iface)) return { funcs: [] };
+    }
+    if (!byName || bound) return { funcs: [] };
+    const mod = this.proj.moduleDir(this.abs);
+    const funcs = (this.proj.methods.get(name) ?? []).filter((d) => this.proj.moduleDir(d.dir) === mod && byName(d));
+    return { funcs, weak: funcs.length > 1 };
+  }
+
+  // ---------------------------------------------------------------- router flow (recording, see go-index.ts)
+
+  private funcKey(fn: SyntaxNode): string {
+    if (fn.type === "func_literal") return `${this.abs}:${fn.startIndex}`;
+    const name = fn.childForFieldName("name")?.text ?? "";
+    const recv = fn.type === "method_declaration" ? this.typeRef(named(fn.childForFieldName("receiver"))[0]?.childForFieldName("type"))?.name : undefined;
+    return `${this.dir}#${recv ? recv + "." : ""}${name}`;
+  }
+
+  private paramOrigin(fn: SyntaxNode, nameNode: SyntaxNode): string {
+    let i = 0;
+    for (const p of named(fn.childForFieldName("parameters"))) {
+      for (const nm of p.childrenForFieldName("name")) {
+        if (nm?.id === nameNode.id) return `P:${this.funcKey(fn)}#${i}`;
+        i++;
+      }
+    }
+    return `L:${this.abs}:${nameNode.startIndex}`;
+  }
+
+  private varOrigin(nameNode: SyntaxNode): string {
+    return scopeOf(nameNode).type === "source_file" ? `V:${this.dir}#${nameNode.text}` : `L:${this.abs}:${nameNode.startIndex}`;
+  }
+
+  /** First pass over a file: its functions, struct fields and package variables. */
+  declareTypes() {
+    const f = this.f;
+    this.imports = new Map(fileImports(f));
+    const isRouter = (t: GoType | undefined) => !!t && !!routerType(t.module, t.name);
+    for (const d of named(f.root)) {
+      if (d.type === "function_declaration" || d.type === "method_declaration") {
+        const name = d.childForFieldName("name")?.text ?? "";
+        const params: (GoType | undefined)[] = [];
+        const strings = stringParams(d);
+        for (const p of named(d.childForFieldName("parameters"))) {
+          const t = this.typeRef(p.childForFieldName("type"));
+          const n = p.childrenForFieldName("name").length || 1;
+          for (let i = 0; i < n; i++) params.push(t);
+        }
+        const res = d.childForFieldName("result");
+        const results = res?.type === "parameter_list" ? named(res).map((p) => this.typeRef(p.childForFieldName("type"))) : [this.typeRef(res)];
+        const result = results.find(isRouter) ?? results[0];
+        if (isRouter(result)) this.proj.routerResults.add(name);
+        if (isRouter(result) || (result?.module === NETHTTP && result.name === "Handler")) this.proj.makers.add(this.funcKey(d));
+        this.proj.addFunc({ key: this.funcKey(d), dir: this.dir, name, params, ...(strings.size ? { strings } : {}), ...(result ? { result } : {}) }, d.type === "method_declaration");
+      } else if (d.type === "type_declaration") {
+        for (const spec of named(d)) {
+          const name = spec.childForFieldName("name")?.text;
+          const body = spec.childForFieldName("type");
+          if (spec.type !== "type_spec" || !name || !body) continue;
+          const key = `${this.dir}#${name}`;
+          const fields = new Map<string, GoType | undefined>();
+          const embeds: string[] = [];
+          if (body.type === "struct_type") {
+            for (const fd of named(named(body)[0])) {
+              const t = this.typeRef(fd.childForFieldName("type"));
+              const names = fd.childrenForFieldName("name");
+              const el = this.elementRouter(fd.childForFieldName("type"));
+              for (const nm of names) {
+                if (!nm) continue;
+                fields.set(nm.text, t);
+                if (el) this.proj.routerMaps.set(`F:${key}.${nm.text}`, el);
+              }
+              if (names.length || !t) continue;
+              fields.set(t.name, t);
+              embeds.push(t.name);
+              if (isRouter(t)) this.proj.routerEmbeds.set(key, t.name);
+            }
+          }
+          for (const [n, t] of fields) if (isRouter(t)) this.proj.routerFields.add(n);
+          this.proj.types.set(key, { iface: body.type === "interface_type", fields, embeds });
+        }
+      } else if (d.type === "var_declaration") {
+        for (const spec of f.nodesOfType("var_spec", d)) {
+          if (scopeOf(spec).type !== "source_file") continue;
+          const vals = named(spec.childForFieldName("value"));
+          spec.childrenForFieldName("name").forEach((nm, i) => {
+            if (!nm) return;
+            const type = this.typeRef(spec.childForFieldName("type")) ?? (vals[i] ? this.typeOf(vals[i]) : undefined);
+            const rt = type && routerType(type.module, type.name);
+            const el = this.elementRouter(spec.childForFieldName("type")) ?? this.elementRouterOf(vals[i]);
+            if (el) this.proj.routerMaps.set(`V:${this.dir}#${nm.text}`, el);
+            const fw = rt?.fw ?? (vals[i] ? this.routerOf(vals[i])?.fw : undefined);
+            this.proj.vars.set(`${this.dir}#${nm.text}`, {
+              ...(type ? { type } : {}),
+              ...(fw ? { router: { fw, ...(rt?.group ? { unknown: unknownPrefix(type!.name) } : {}) } } : {}),
+            });
+          });
+        }
+      }
+    }
+  }
+
+  private flowTo(origin: string, from: RouterSem, weak = false, args?: Env) {
+    this.proj.flow(origin, from.origin, from.prefix, weak, args);
+  }
+
+  // ---------------------------------------------------------------- string parameters in route paths
+
+  /** Route path text: string parameters and loop variables stand as markers (route-params.ts). */
+  private path(node: SyntaxNode): Resolved {
+    const was = this.proj.marking;
+    this.proj.marking = true;
+    try {
+      return this.f.resolve(node);
+    } finally {
+      this.proj.marking = was;
+    }
+  }
+
+  /** Marker of a string parameter, of a loop variable over a literal collection, or of a field of one. */
+  paramValue(n: SyntaxNode): Resolved | undefined {
+    const root = n.type === "selector_expression" ? n.childForFieldName("operand") : n;
+    if (root?.type !== "identifier") return undefined;
+    const d = this.localDecl(root.text, root);
+    if (d?.range) return this.rangeElements(d) ? paramMarker(this.rangeScope(d), n.text) : undefined;
+    if (!d?.param || root !== n || d.type?.text !== "string") return undefined;
+    let fn = n.parent;
+    while (fn && !(SCOPE_TYPES.has(fn.type) && this.localsOf(fn).includes(d))) fn = fn.parent;
+    if (!fn) return undefined;
+    const reassigned = this.f.nodesOfType("assignment_statement", fn).some((a) => named(a.childForFieldName("left")).some((l) => l.text === root.text));
+    return reassigned ? unknownParam(root.text, "is reassigned") : paramMarker(this.funcKey(fn), root.text);
+  }
+
+  /** A plain assignment to the variable or one of its elements, anywhere in the file. */
+  private isWritten(name: string): boolean {
+    this.written ??= new Set(
+      this.f.nodesOfType("assignment_statement").flatMap((a) => named(a.childForFieldName("left")).map((l) => (l.type === "index_expression" ? (l.childForFieldName("operand")?.text ?? "") : l.text))),
+    );
+    return this.written.has(name);
+  }
+
+  private written?: Set<string>;
+
+  private rangeScope(d: LocalDecl): string {
+    return `${this.abs}:${d.range!.clause.startIndex}`;
+  }
+
+  /** Elements a loop goes through, each with the values its variables take; undefined unless all are literal. */
+  private rangeElements(d: LocalDecl): { node: SyntaxNode; env: Env; field(name: string): SyntaxNode | undefined }[] | undefined {
+    const { clause } = d.range!;
+    const known = this.ranges.get(clause.id);
+    if (known !== undefined) return known ?? undefined;
+    this.ranges.set(clause.id, null); // a loop over itself has no elements
+    const f = this.f;
+    const right = clause.childForFieldName("right");
+    let lit = right ? f.unwrap(right) : undefined;
+    // `ps = append(ps, ..)`, `ps[0] = x`: the literal is not what the loop sees
+    if (lit?.type === "identifier" && this.isWritten(lit.text)) return undefined;
+    if (lit?.type === "identifier") lit = this.localDecl(lit.text, lit)?.value ?? (this.isDeclared(lit.text, lit) ? undefined : f.constNode(lit.text));
+    lit = lit && f.unwrap(lit);
+    const type = lit?.type === "composite_literal" ? lit.childForFieldName("type") : undefined;
+    if (!lit || !type || !/^(?:slice|array|implicit_length_array|map)_type$/.test(type.type)) return undefined;
+    const elementType = type.childForFieldName(type.type === "map_type" ? "value" : "element");
+    const [keyVar, valueVar] = named(clause.childForFieldName("left")).map((x) => x.text);
+    const scope = this.rangeScope(d);
+    const out: { node: SyntaxNode; env: Env; field(name: string): SyntaxNode | undefined }[] = [];
+    for (const item of named(lit.childForFieldName("body"))) {
+      if (item.type === "comment") continue;
+      const parts = item.type === "keyed_element" ? named(item).map((x) => element(x)) : [undefined, element(item)];
+      const [key, node] = parts;
+      if (!node) return undefined;
+      const fields = this.structFields(node, elementType);
+      const env = new Map<string, Resolved>();
+      const put = (name: string, value: SyntaxNode | undefined) => {
+        if (value && f.view(value).isStringLike()) env.set(paramKey(scope, name), this.path(value));
+      };
+      if (type.type === "map_type" && keyVar) put(keyVar, key);
+      if (valueVar) {
+        put(valueVar, node);
+        for (const [name, value] of fields) put(`${valueVar}.${name}`, value);
+      }
+      out.push({ node, env, field: (name) => fields.get(name) });
+    }
+    this.ranges.set(clause.id, out);
+    if (!this.proj.params.has(scope)) for (const e of out) this.proj.params.add(scope, e.env);
+    return out;
+  }
+
+  /** Fields of a struct literal, positional ones by declaration order; `{..}` takes the element type of its collection. */
+  private structFields(node: SyntaxNode, elided: SyntaxNode | null): Map<string, SyntaxNode> {
+    const u = node.type === "unary_expression" ? (node.childForFieldName("operand") ?? node) : node;
+    const body = u.type === "literal_value" ? u : u.type === "composite_literal" ? u.childForFieldName("body") : null;
+    const out = new Map<string, SyntaxNode>();
+    if (!body) return out;
+    let type = u.type === "composite_literal" ? u.childForFieldName("type") : elided;
+    if (type?.type === "pointer_type") type = named(type)[0] ?? null;
+    const names = type?.type === "struct_type" ? named(named(type)[0]).flatMap((fd) => fd.childrenForFieldName("name").map((x) => x?.text ?? "")) : [...(this.proj.struct(this.typeRef(type))?.fields.keys() ?? [])];
+    named(body)
+      .filter((x) => x.type !== "comment")
+      .forEach((x, i) => {
+        const [k, v] = x.type === "keyed_element" ? named(x).map((y) => element(y)) : [undefined, element(x)];
+        const name = k ? k.text : names[i];
+        if (name && v) out.set(name, v);
+      });
+    return out;
+  }
+
+  private recordReturn(n: SyntaxNode) {
+    const fn = scopeOf(n);
+    if (fn.type !== "function_declaration" && fn.type !== "method_declaration") return;
+    const key = this.funcKey(fn);
+    const exprs = named(named(n)[0]);
+    if (!exprs.length) {
+      // bare return: named results
+      const res = fn.childForFieldName("result");
+      if (res?.type !== "parameter_list") return;
+      for (const p of named(res)) {
+        for (const nm of p.childrenForFieldName("name")) {
+          const s = nm ? this.lookup(nm.text, n)?.sem : undefined;
+          if (s?.kind === "router") return this.flowTo(`R:${key}`, s);
+        }
+      }
+      return;
+    }
+    for (const x of exprs) {
+      const u = this.f.unwrap(x);
+      if (u.type === "func_literal") {
+        // `func Routes(h) func(chi.Router) { return func(r chi.Router) {...} }`
+        let i = 0;
+        for (const p of named(u.childForFieldName("parameters"))) {
+          const t = this.typeRef(p.childForFieldName("type"));
+          const rt = t && routerType(t.module, t.name);
+          for (let k = p.childrenForFieldName("name").length || 1; k > 0; k--, i++) {
+            if (!rt) continue;
+            this.proj.note(`C:${key}#${i}`, rt.fw, rt.group ? unknownPrefix(t.name) : undefined);
+            this.proj.flow(`P:${this.funcKey(u)}#${i}`, `C:${key}#${i}`, emptyResolved());
+          }
+        }
+        return;
+      }
+      const t = this.handlerTarget(x);
+      if (!t) continue;
+      if (t.strip) this.proj.mount(t.origin, ABSOLUTE, t.strip);
+      else this.proj.flow(`R:${key}`, t.origin, t.sem?.prefix ?? emptyResolved());
+      return;
+    }
+  }
+
+  /** `func (a *API) ServeHTTP(w, r) { a.router.ServeHTTP(w, r) }`: the type serves that router. */
+  recordServers() {
+    for (const m of this.f.nodesOfType("method_declaration")) {
+      if (m.childForFieldName("name")?.text !== "ServeHTTP") continue;
+      for (const c of this.f.nodesOfType("call_expression", m)) {
+        const fn = c.childForFieldName("function");
+        const operand = fn?.type === "selector_expression" && fn.childForFieldName("field")?.text === "ServeHTTP" ? fn.childForFieldName("operand") : undefined;
+        const sem = operand ? this.routerOf(operand) : undefined;
+        if (!sem) continue;
+        this.proj.servers.add(this.funcKey(m));
+        this.flowTo(`S:${this.funcKey(m)}`, sem);
+      }
+    }
+  }
+
+  /** References to functions that return a router: calls, and function values handed to something else. */
+  recordUses() {
+    const names = new Set([...this.proj.makers].map((k) => k.replace(/^.*[#.]/, "")));
+    for (const n of this.f.nodesOfType(["identifier", "field_identifier"])) {
+      if (!names.has(n.text)) continue;
+      if (n.type === "identifier") {
+        if (n.parent?.type === "function_declaration") continue;
+        const own = this.funcsOf(n).funcs[0];
+        if (own) this.proj.usedMakers.add(own.key);
+        continue;
+      }
+      const sel = n.parent;
+      if (sel?.type !== "selector_expression") continue;
+      const { funcs } = this.funcsOf(sel);
+      const operand = sel.childForFieldName("operand");
+      if (funcs.length) for (const d of funcs) this.proj.usedMakers.add(d.key);
+      else if (!(operand?.type === "identifier" && this.imports.has(operand.text))) for (const d of this.proj.methods.get(n.text) ?? []) this.proj.usedMakers.add(d.key);
+    }
+  }
+
+  /** Element type of a map or slice type whose elements are routers. */
+  private elementRouter(type: SyntaxNode | null | undefined): RouterElement | undefined {
+    if (!type || !/^(?:map|slice|array|implicit_length_array)_type$/.test(type.type)) return undefined;
+    const t = this.typeRef(type.childForFieldName(type.type === "map_type" ? "value" : "element"));
+    const rt = t && routerType(t.module, t.name);
+    return rt ? { fw: rt.fw, type: t.name } : undefined;
+  }
+
+  /** Element type of a collection literal or `make(map[string]*gin.RouterGroup)`. */
+  private elementRouterOf(value: SyntaxNode | undefined): RouterElement | undefined {
+    const v = value && this.f.unwrap(value);
+    if (v?.type === "composite_literal") return this.elementRouter(v.childForFieldName("type"));
+    return v?.type === "call_expression" && v.childForFieldName("function")?.text === "make" ? this.elementRouter(named(v.childForFieldName("arguments"))[0]) : undefined;
+  }
+
+  /** Map or slice of routers denoted by an expression: local, package variable or struct field. */
+  private collectionOf(expr: SyntaxNode): (RouterElement & { key: string }) | undefined {
+    const e = this.f.unwrap(expr);
+    if (e.type === "identifier") {
+      const d = this.localDecl(e.text, e);
+      const el = d ? (this.elementRouter(d.type) ?? this.elementRouterOf(d.value)) : this.proj.routerMaps.get(`V:${this.dir}#${e.text}`);
+      return el && { ...el, key: d ? `${this.abs}:${e.text}:${d.at}` : `V:${this.dir}#${e.text}` };
+    }
+    if (e.type !== "selector_expression") return undefined;
+    const operand = e.childForFieldName("operand");
+    const field = e.childForFieldName("field")?.text ?? "";
+    if (!operand || !this.proj.routerMaps.size) return undefined;
+    const module = operand.type === "identifier" ? this.lookupImport(operand.text, e) : undefined;
+    const t = module ? undefined : this.typeOf(operand);
+    const key = module ? `V:${this.proj.dirOf(module, this.abs)}#${field}` : t?.dir ? `F:${t.dir}#${t.name}.${field}` : "";
+    const el = this.proj.routerMaps.get(key);
+    return el && { ...el, key };
+  }
+
+  /** Element of a collection of routers; `index` undefined: any of them. */
+  private elementOf(c: RouterElement & { key: string }, index: SyntaxNode | undefined): RouterSem {
+    const at = index && this.literalKey(index);
+    const origin = at === undefined ? `M:${c.key}[*]` : `M:${c.key}[${at}]`;
+    if (this.recording) {
+      this.proj.note(origin, c.fw, "router held in a collection: the element is not statically known");
+      if (at !== undefined) this.proj.flow(origin, `M:${c.key}[?]`, emptyResolved(), true);
+    }
+    return { kind: "router", fw: c.fw, origin, prefix: { ...emptyResolved(), notes: ["router held in a collection"] } };
+  }
+
+  private literalKey(n: SyntaxNode): string | undefined {
+    const u = this.f.unwrap(n);
+    return u.type === "int_literal" ? u.text : this.f.stringLiteral(u);
+  }
+
+  /** A router stored under a key (undefined: not a literal). */
+  private store(c: RouterElement & { key: string }, at: string | undefined, sem: RouterSem) {
+    this.flowTo(`M:${c.key}[${at ?? "?"}]`, sem);
+    this.flowTo(`M:${c.key}[*]`, sem);
+    this.proj.note(`M:${c.key}[?]`, c.fw, "router held in a collection: the element is not statically known");
+  }
+
+  /** Routers written in the literal of a collection, or appended to it. */
+  private recordElements(target: SyntaxNode, value: SyntaxNode) {
+    const v = this.f.unwrap(value);
+    if (v.type !== "composite_literal" && v.type !== "call_expression") return;
+    const appended = v.type === "call_expression" && v.childForFieldName("function")?.text === "append" ? (this.f.call(v)?.args.slice(1) ?? []) : undefined;
+    if (v.type === "call_expression" && !appended) return;
+    const c = this.collectionAt(target, value);
+    if (!c) return;
+    if (appended) {
+      for (const a of appended) {
+        const sem = this.routerOf(a);
+        if (sem) this.store(c, undefined, sem);
+      }
+      return;
+    }
+    named(v.childForFieldName("body"))
+      .filter((x) => x.type !== "comment")
+      .forEach((x, i) => {
+        const [k, node] = x.type === "keyed_element" ? named(x).map(element) : [undefined, element(x)];
+        const sem = node && this.routerOf(node);
+        if (sem) this.store(c, k ? this.literalKey(k) : String(i), sem);
+      });
+  }
+
+  /** The collection an assignment or declaration writes to (a new local is visible after its statement only). */
+  private collectionAt(target: SyntaxNode, value: SyntaxNode): (RouterElement & { key: string }) | undefined {
+    if (target.type === "identifier" && scopeOf(target).type !== "source_file") {
+      const d = this.localsOf(scopeOf(target)).find((x) => x.value?.id === value.id && x.name === target.text);
+      const el = d && (this.elementRouter(d.type) ?? this.elementRouterOf(d.value));
+      if (el) return { ...el, key: `${this.abs}:${target.text}:${d.at}` };
+    }
+    return this.collectionOf(target);
+  }
+
+  /** `x = <router>` for package variables, struct fields and elements of collections. */
+  private recordAssign(target: SyntaxNode, value: SyntaxNode) {
+    const sem = this.routerOf(value);
+    if (!sem) return this.recordElements(target, value);
+    if (target.type === "index_expression") {
+      const operand = target.childForFieldName("operand");
+      const index = target.childForFieldName("index");
+      const c = operand && this.collectionOf(operand);
+      if (c && index) this.store(c, this.literalKey(index), sem);
+      return;
+    }
+    if (target.type === "identifier") {
+      if (!this.isDeclared(target.text, target) && this.proj.vars.has(`${this.dir}#${target.text}`)) this.flowTo(`V:${this.dir}#${target.text}`, sem);
+      return;
+    }
+    const operand = target.childForFieldName("operand");
+    const field = target.childForFieldName("field")?.text;
+    if (target.type !== "selector_expression" || !operand || !field) return;
+    const module = operand.type === "identifier" ? this.lookupImport(operand.text, target) : undefined;
+    if (module) {
+      const dir = this.proj.dirOf(module, this.abs);
+      if (dir) this.flowTo(`V:${dir}#${field}`, sem);
+      return;
+    }
+    const t = this.typeOf(operand);
+    if (t?.dir) this.flowTo(`F:${t.dir}#${t.name}.${field}`, sem);
+  }
+
+  /** `Server{router: r}` / `users.Handler{Router: api}`. */
+  private recordFields(lit: SyntaxNode) {
+    const t = this.typeRef(lit.childForFieldName("type"));
+    if (!t?.dir) return;
+    for (const [k, v] of this.f.objectEntries(lit)?.entries ?? []) {
+      const sem = this.routerOf(v);
+      if (sem) this.flowTo(`F:${t.dir}#${t.name}.${k}`, sem);
+      const el = this.proj.routerMaps.get(`F:${t.dir}#${t.name}.${k}`);
+      const lit = el && this.f.unwrap(v);
+      if (el && lit?.type === "composite_literal") {
+        for (const [i, x] of named(lit.childForFieldName("body")).filter((y) => y.type !== "comment").entries()) {
+          const [key, node] = x.type === "keyed_element" ? named(x).map(element) : [undefined, element(x)];
+          const item = node && this.routerOf(node);
+          if (item) this.store({ ...el, key: `F:${t.dir}#${t.name}.${k}` }, key ? this.literalKey(key) : String(i), item);
+        }
+      }
+    }
+  }
+
+  /** Routers and strings passed as arguments to functions of the scan. */
+  private recordCall(n: SyntaxNode, args: SyntaxNode[]) {
+    const fn = n.childForFieldName("function");
+    if (fn) this.pass(fn, args.map((a) => this.routerOf(a)), args);
+  }
+
+  /** The function denoted by `fn` receives router `sem` as argument `i`. */
+  private passRouter(fn: SyntaxNode, i: number, sem: RouterSem) {
+    const sems: (RouterSem | undefined)[] = [];
+    sems[i] = sem;
+    this.pass(fn, sems, []);
+  }
+
+  /** `fn(args)`: routers flow into the parameters, together with the strings of the same call. */
+  private pass(fn: SyntaxNode, sems: (RouterSem | undefined)[], args: SyntaxNode[], loop: Env = NO_ENV, depth = 0) {
+    const e = this.f.unwrap(fn);
+    const send = (kind: "P" | "C", scope: string, strings: Map<number, string> | undefined, values: SyntaxNode[], weak = false, note?: string) => {
+      const env = new Map(loop);
+      for (const [i, name] of strings ?? []) if (values[i]) env.set(paramKey(scope, name), bind(this.path(values[i]), loop));
+      if (strings?.size && kind === "P") this.proj.params.add(scope, env);
+      sems.forEach((sem, i) => {
+        if (sem) this.flowTo(`${kind}:${scope}#${i}`, note ? { ...sem, prefix: { ...sem.prefix, notes: [...sem.prefix.notes, note] } } : sem, weak, env);
+      });
+    };
+    if (depth > 4) return;
+    if (e.type === "func_literal") return send("P", this.funcKey(e), stringParams(e), args);
+    if (e.type === "call_expression") {
+      // `Routes("/x")(r)`: the strings are those of the inner call, which is recorded on its own
+      const c = this.f.call(e);
+      const callee = e.childForFieldName("function");
+      if (sems.some(Boolean)) for (const d of callee ? this.funcsOf(callee).funcs : []) send("C", d.key, d.strings, c?.args ?? []);
+      return;
+    }
+    const root = e.type === "selector_expression" ? e.childForFieldName("operand") : e;
+    const d = root?.type === "identifier" ? this.localDecl(root.text, root) : undefined;
+    const elements = d?.range?.index === 1 ? this.rangeElements(d) : undefined;
+    if (elements) {
+      // `for _, reg := range registrars { reg(api) }`, `e.register(g)`, `module.Attach(api)`
+      const name = e.type === "selector_expression" ? (e.childForFieldName("field")?.text ?? "") : undefined;
+      const targets = elements.map((el) => {
+        if (name === undefined) return { fn: el.node, env: el.env };
+        const own = el.field(name);
+        const t = own ? undefined : this.typeOf(el.node);
+        const m = t && this.proj.method(t, name);
+        return own || m ? { fn: own, method: m, env: el.env } : undefined;
+      });
+      if (targets.every((t) => t !== undefined)) {
+        for (const t of targets) {
+          const env = new Map([...loop, ...t.env]);
+          if (t.fn) this.pass(t.fn, sems, args, env, depth + 1);
+          else if ("method" in t && t.method) this.passMethod(t.method, sems, args, env);
+        }
+        return;
+      }
+    }
+    if (e.type === "identifier" && this.isDeclared(e.text, e)) {
+      const lit = this.f.constNode(e.text);
+      if (lit?.type === "func_literal") send("P", this.funcKey(lit), stringParams(lit), args);
+      return;
+    }
+    const routers = sems.some(Boolean);
+    const { funcs, weak } = this.funcsOf(e, routers ? (d) => sems.every((sem, i) => !sem || !!routerType(d.params[i]?.module, d.params[i]?.name ?? "")) : undefined);
+    for (const d of funcs) send("P", d.key, d.strings, args, weak, weak ? `call to ${e.text.slice(0, 40)} matched by method name` : undefined);
+  }
+
+  /** `module.Attach(api, "/x")` on a loop element of known type. */
+  private passMethod(m: GoFunc, sems: (RouterSem | undefined)[], args: SyntaxNode[], loop: Env) {
+    const env = new Map(loop);
+    for (const [i, name] of m.strings ?? []) if (args[i]) env.set(paramKey(m.key, name), bind(this.path(args[i]), loop));
+    if (m.strings?.size) this.proj.params.add(m.key, env);
+    sems.forEach((sem, i) => sem && this.flowTo(`P:${m.key}#${i}`, sem, false, env));
+  }
+
+  /**
+   * Router behind an http.Handler expression: the router itself, a function of the scan returning one,
+   * `http.StripPrefix("/p", h)` (-> strip) or a middleware / adapter call around one (`logging(mux)`, `gin.WrapH(mux)`).
+   */
+  private handlerTarget(expr: SyntaxNode, depth = 0): { origin: string; sem?: RouterSem; strip?: Resolved } | undefined {
+    const e = this.f.unwrap(expr);
+    const sem = this.routerOf(e);
+    if (sem) return { origin: sem.origin, sem };
+    if (depth > 4) return undefined;
+    // a struct whose ServeHTTP hands over to a router
+    const t = this.proj.servers.size ? this.typeOf(e) : undefined;
+    const serve = t && this.proj.method(t, "ServeHTTP");
+    if (serve && this.proj.servers.has(serve.key)) return { origin: `S:${serve.key}` };
+    if (e.type === "identifier") {
+      // `api := http.StripPrefix("/api", mux)`
+      const value = this.localDecl(e.text, e)?.value;
+      return value ? this.handlerTarget(value, depth + 1) : undefined;
+    }
+    if (e.type !== "call_expression") return undefined;
+    const c = this.f.call(e);
+    const fn = e.childForFieldName("function");
+    if (!c || !fn) return undefined;
+    if (c.chain?.path.length === 1 && c.chain.path[0] === "StripPrefix" && this.lookupImport(c.chain.root, e) === NETHTTP && c.args[1]) {
+      const t = this.handlerTarget(c.args[1], depth + 1);
+      return t ? { ...t, strip: this.path(c.args[0]) } : undefined;
+    }
+    const { funcs } = this.funcsOf(fn);
+    const res = funcs[0]?.result;
+    if (funcs.length && !(res?.module === NETHTTP && res.name === "Handler")) return undefined;
+    for (const a of c.args) {
+      const t = this.handlerTarget(a, depth + 1);
+      if (t) return t;
+    }
+    return funcs.length ? { origin: `R:${funcs[0].key}` } : undefined;
+  }
+
+  /**
+   * `parent.Handle(pattern, h)` where `h` is a router: records the mount and returns true (the pattern is not
+   * an endpoint then). Handlers see the full URL path, so only StripPrefix adds a prefix; a ServeMux that was
+   * itself mounted through StripPrefix passes the stripped path on.
+   */
+  private mounted(parent: RouterSem | undefined, handler: SyntaxNode): boolean {
+    const t = this.handlerTarget(handler);
+    if (!t) return false;
+    if (this.recording) {
+      const from = parent?.fw === "nethttp" ? parent.origin : ABSOLUTE;
+      if (t.strip || from !== ABSOLUTE) this.proj.mount(t.origin, from, t.strip ?? emptyResolved());
+    }
+    return !!t.sem || this.proj.hasFlow(t.origin);
+  }
+
   // ---------------------------------------------------------------- calls
 
   private onCall(n: SyntaxNode) {
     const f = this.f;
     const c = f.call(n);
-    if (!c?.chain) return;
+    if (!c) return;
+    if (this.recording) this.recordCall(n, c.args);
+    const target = n.childForFieldName("function");
+    if (target?.type === "selector_expression") {
+      const operand = target.childForFieldName("operand");
+      const router = operand ? this.routerOf(operand) : undefined;
+      if (router) this.onRouterCall(router, target.childForFieldName("field")?.text ?? "", c.args, n);
+    }
+    if (!c.chain) return;
     const cr = this.chainRoot(c.chain.root, c.chain.path, n);
     const root = cr?.root ?? c.chain.root;
     let path = cr?.path ?? c.chain.path;
@@ -846,21 +1994,28 @@ class GoFile {
         path = path.slice(-1);
       }
     }
-    // chi: r.Route("/p", func(r chi.Router) {...}) / r.Group(func(r chi.Router) {...}) — bind the closure param
-    if (fnNode?.type === "selector_expression") {
-      const method = fnNode.childForFieldName("field")?.text ?? "";
-      const operand = fnNode.childForFieldName("operand");
-      const router = operand ? this.routerOf(operand) : undefined;
-      if (router) this.onRouterCall(router, method, c.args, n);
-    }
     if (!entry) return;
     const gormBinding = isGorm(entry.fact.module) && entry.fact.origin !== "import" ? this.gormBinding(entry, path, n) : undefined;
+    const kwargs: Record<string, ArgView> = c.kwargs.length ? kwargsRecord(f, c) : Object.create(null);
+    // go-elasticsearch options: `es.Search(es.Search.WithIndex("products"))` -> named argument `index`
+    if (isElastic(entry.fact.module)) {
+      for (const a of c.args) {
+        const o = f.call(f.unwrap(a));
+        if (o?.chain?.path[o.chain.path.length - 1] === "WithIndex" && o.args[0] && !("index" in kwargs)) kwargs.index = f.view(o.args[0]);
+      }
+    }
+    // `es.DeleteByQuery([]string{"orders"}, body)`; typed client: `es.DeleteByQuery("orders")`
+    if (isElastic(entry.fact.module) && /^(?:Update|Delete)ByQuery$/.test(path[path.length - 1] ?? "") && c.args[0]) {
+      const u = f.unwrap(c.args[0]);
+      const index = u.type === "composite_literal" ? named(u.childForFieldName("body")).map(element)[0] : u;
+      if (index) kwargs.index = f.view(index);
+    }
     const call: LangCallFact = {
       root,
       binding: gormBinding ?? entry.fact,
       calleePath: path,
       args: c.args.map((a) => f.view(a)),
-      ...(c.kwargs.length ? { kwargs: kwargsRecord(f, c) } : {}),
+      ...(Object.keys(kwargs).length ? { kwargs } : {}),
       isNew: false,
       loc: f.loc(n),
     };
@@ -870,75 +2025,140 @@ class GoFile {
 
   private onRouterCall(router: RouterSem, method: string, args: SyntaxNode[], n: SyntaxNode) {
     const f = this.f;
-    if (router.fw === "chi" && (method === "Route" || method === "Group")) {
+    const last = args[args.length - 1];
+    if ((router.fw === "chi" && (method === "Route" || method === "Group")) || (router.fw === "fiber" && method === "Route" && args.length > 1)) {
       const fn = method === "Route" ? args[1] : args[0];
-      const sub = this.groupOf(router, method, args, n);
-      if (fn && sub && f.unwrap(fn).type === "func_literal") {
-        const lit = f.unwrap(fn);
-        const p = named(lit.childForFieldName("parameters")).find((x) => x.type === "parameter_declaration");
-        const pn = p?.childForFieldName("name");
-        if (pn) this.setScoped(lit, pn.text, lit.startIndex, { fact: { name: pn.text, module: this.chiModule() ?? "github.com/go-chi/chi/v5", importedName: "Router", ctorName: "Router", ctorArgs: [], origin: "inject" }, sem: sub });
+      const sub = this.groupOf(router, method, args);
+      if (!fn || !sub) return;
+      const lit = f.unwrap(fn);
+      if (lit.type !== "func_literal") {
+        if (this.recording) this.passRouter(fn, 0, sub);
+        return;
+      }
+      if (this.recording) this.passRouter(lit, 0, sub);
+      const p = named(lit.childForFieldName("parameters")).find((x) => x.type === "parameter_declaration");
+      const pn = p?.childForFieldName("name");
+      if (pn) {
+        const entry: Entry = { fact: { name: pn.text, module: this.routerModule(router.fw), importedName: "Router", ctorName: "Router", ctorArgs: [], origin: "inject" }, sem: sub };
+        const own = this.writes.get(pn.text)?.find((w) => w.node.id === lit.id);
+        if (own) own.entry = entry;
+        this.setScoped(lit, pn.text, lit.startIndex, entry);
       }
       return;
     }
+    if (router.fw === "chi" && method === "Mount" && args[1]) {
+      const t = this.recording ? this.handlerTarget(args[1]) : undefined;
+      // chi routes below a mount on the remaining path; any other handler still sees the full one
+      if (t?.strip) this.proj.mount(t.origin, ABSOLUTE, t.strip);
+      else if (t) this.proj.mount(t.origin, router.origin, joinPrefix(router.prefix, this.path(args[0])), "chi");
+      return;
+    }
+    if (router.fw === "fiber" && (method === "Mount" || method === "Use")) {
+      // v2 `app.Mount("/x", sub)`, v3 `app.Use("/x", sub)`
+      const sub = this.recording && last ? this.routerOf(last) : undefined;
+      if (sub?.fw === "fiber") this.proj.mount(sub.origin, router.origin, args.length > 1 ? joinPrefix(router.prefix, this.path(args[0])) : router.prefix);
+      return;
+    }
     if (router.fw === "mux") {
+      if ((method === "Handler" || method === "HandlerFunc") && args[0]) {
+        if (this.mounted(router, args[0]) || !router.route?.path) return;
+        for (const v of router.route.verbs.length ? [...new Set(router.route.verbs)] : ["ANY"]) this.route(router, v, undefined, n);
+        return;
+      }
       // r.HandleFunc|Handle(p, h)[.Methods(m...)] — one route per method, ANY without .Methods
       if ((method !== "HandleFunc" && method !== "Handle") || !args[0]) return;
+      if (method === "Handle" && args[1] && this.mounted(router, args[1])) return;
       const sel = n.parent;
       const outer = sel?.type === "selector_expression" && sel.childForFieldName("field")?.text === "Methods" ? sel.parent : null;
       const margs = outer?.type === "call_expression" ? (f.call(outer)?.args ?? []) : [];
-      const verbs = margs.map((a) => this.httpMethod(a)).filter((m): m is string => !!m);
+      const verbs = margs.map((a) => this.httpMethod(a) ?? UNKNOWN_VERB);
       for (const v of verbs.length ? [...new Set(verbs)] : ["ANY"]) this.route(router, v, args[0], n);
       return;
     }
-    let verb = ROUTE_VERBS[router.fw][method];
-    let pathArg = args[0];
-    if (!verb && (((router.fw === "gin" || router.fw === "chi") && (method === "Handle" || method === "Method" || method === "MethodFunc")) || (router.fw === "echo" && method === "Add"))) {
-      const m = args[0] ? this.httpMethod(args[0]) : undefined;
-      verb = m ?? "ANY";
+    let verbs = ROUTE_VERBS[router.fw][method] ? [ROUTE_VERBS[router.fw][method]] : undefined;
+    let pathArg: SyntaxNode | undefined = args[0];
+    if (!verbs) {
+      const explicit = (router.fw === "gin" && (method === "Handle" || method === "Match")) || (router.fw === "chi" && (method === "Method" || method === "MethodFunc")) || (router.fw === "echo" && (method === "Add" || method === "Match")) || (router.fw === "fiber" && method === "Add");
+      if (!explicit || !args[0]) return;
+      const u = f.unwrap(args[0]);
+      const list = u.type === "composite_literal" ? named(u.childForFieldName("body")) : [args[0]];
+      verbs = [...new Set(list.map((m) => this.httpMethod(m) ?? UNKNOWN_VERB))];
       pathArg = args[1];
     }
-    if (!verb || !pathArg) return;
-    this.route(router, verb, pathArg, n);
+    if (router.fixed) {
+      for (const v of verbs) this.route(router, v, undefined, n);
+      return;
+    }
+    if (!pathArg) return;
+    if (args.length > 1 && last && this.mounted(router, last)) return;
+    for (const v of verbs) this.route(router, v, pathArg, n);
   }
 
-  private chiModule(): string | undefined {
-    for (const m of this.imports.values()) if (isChi(m)) return m;
-    return undefined;
+  private routerModule(fw: Framework): string {
+    for (const m of this.imports.values()) if (routerFactory(m, "New") === fw || routerFactory(m, "NewRouter") === fw) return m;
+    return ROUTER_MODULE[fw];
   }
 
-  private route(router: RouterSem, verb: string, pathArg: SyntaxNode, n: SyntaxNode) {
+  /** One route per absolute prefix of the router (`pathArg` undefined: the router's own path). */
+  private route(router: RouterSem, verb: string, pathArg: SyntaxNode | undefined, n: SyntaxNode) {
+    if (this.recording) return;
     const f = this.f;
-    let r = f.resolve(pathArg);
-    let method = verb;
-    if (router.fw === "nethttp") {
-      // Go 1.22 patterns: "[METHOD ][HOST]/path"
-      const m = /^\s*([A-Z]+)\s+(.*)$/.exec(r.text);
-      if (m) {
-        method = m[1];
-        r = { ...r, text: m[2] };
-      } else method = "ANY";
-      if (!r.text.startsWith("/") && !r.text.startsWith("${") && r.text.includes("/")) r = { ...r, text: r.text.slice(r.text.indexOf("/")) };
+    const path = pathArg ? this.path(pathArg) : emptyResolved();
+    const exprText = pathArg?.text ?? "";
+    const seen = new Set<string>();
+    const capped = new Set<string>();
+    for (const alt of this.proj.solve(router.origin)) {
+      if (alt.capped) {
+        capped.add(alt.capped);
+        continue;
+      }
+      const env = alt.env ?? NO_ENV;
+      const own = joinPrefix(alt.prefix, bind(router.prefix, env));
+      const tail = bind(path, env);
+      // what the callers of this router do not settle: every known call of the function
+      const expanded = this.proj.params.expand({ text: own.text + SPLIT + tail.text, notes: [...own.notes, ...tail.notes], problems: [...own.problems, ...tail.problems], evidence: [...(own.evidence ?? []), ...(tail.evidence ?? [])] });
+      if (expanded.capped) capped.add(expanded.capped);
+      for (const x of expanded.paths) {
+        const at = x.text.indexOf(SPLIT);
+        let method = verb === UNKNOWN_VERB ? "ANY" : verb;
+        let rest = x.text.slice(at + 1);
+        if (router.fw === "nethttp") {
+          // Go 1.22 patterns: "[METHOD ][HOST]/path"
+          const m = /^\s*([A-Z]+)\s+(.*)$/.exec(rest);
+          method = m ? m[1] : "ANY";
+          if (m) rest = m[2];
+          if (!rest.startsWith("/") && !rest.startsWith("${") && rest.includes("/")) rest = rest.slice(rest.indexOf("/"));
+        }
+        const full = { ...x, text: joinPrefix({ ...emptyResolved(), text: x.text.slice(0, at) }, { ...emptyResolved(), text: rest }).text };
+        if (router.fw === "fiber") full.text = fiberPath(full.text);
+        const t = toHttpTarget(full, exprText, true);
+        const reasons = [...t.reasons];
+        let confidence = t.confidence;
+        if (t.path !== null && (alt.unknown || full.problems.length)) {
+          reasons.push(...(alt.unknown ? [alt.unknown] : []), ...full.problems);
+          if (confidence === "exact") confidence = "inferred";
+        }
+        if (verb === UNKNOWN_VERB && t.path !== null) {
+          reasons.push("HTTP method not statically resolvable");
+          if (confidence === "exact") confidence = "inferred";
+        }
+        const id = `${method} ${t.path} ${confidence}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const fact: RouteFact = {
+          method,
+          path: t.path,
+          confidence,
+          loc: f.loc(n),
+          framework: router.fw === "nethttp" ? "net/http" : router.fw,
+          ...(reasons.length ? { reason: [...new Set(reasons)].join("; ") } : {}),
+          ...(full.evidence?.length ? { evidence: [...full.evidence] } : {}),
+        };
+        if (t.path === null) fact.reason = `server route path not resolvable (${router.fw}): ${exprText.slice(0, 60)}`;
+        this.facts.routes.push(fact);
+      }
     }
-    const full = joinPrefix(router.prefix, r);
-    const t = toHttpTarget(full, pathArg.text, true);
-    const reasons = [...t.reasons];
-    let confidence = t.confidence;
-    if (router.unknownPrefix && t.path !== null) {
-      reasons.push(router.unknownPrefix);
-      if (confidence === "exact") confidence = "inferred";
-    }
-    const fact: RouteFact = {
-      method,
-      path: t.path,
-      confidence,
-      loc: f.loc(n),
-      framework: router.fw === "nethttp" ? "net/http" : router.fw,
-      ...(reasons.length ? { reason: [...new Set(reasons)].join("; ") } : {}),
-      ...(full.evidence?.length ? { evidence: [...full.evidence] } : {}),
-    };
-    if (t.path === null) fact.reason = `server route path not resolvable (${router.fw}): ${pathArg.text.slice(0, 60)}`;
-    this.facts.routes.push(fact);
+    for (const reason of capped) this.facts.routes.push({ method: router.fw === "nethttp" || verb === UNKNOWN_VERB ? "ANY" : verb, path: null, confidence: "dynamic", reason, loc: f.loc(n), framework: router.fw === "nethttp" ? "net/http" : router.fw });
   }
 
   private httpMethod(node: SyntaxNode): string | undefined {
@@ -960,7 +2180,8 @@ class GoFile {
     // net/http: top-level routes and client calls
     if (b.origin === "import" && b.module === NETHTTP) {
       if (path.length === 1 && (last === "HandleFunc" || last === "Handle") && args[0]) {
-        this.route({ kind: "router", fw: "nethttp", prefix: emptyResolved() }, "*", args[0], n);
+        if (last === "Handle" && args[1] && this.mounted(undefined, args[1])) return;
+        this.route({ kind: "router", fw: "nethttp", origin: ABSOLUTE, prefix: emptyResolved() }, "*", args[0], n);
         return;
       }
       if ((path.length === 1 || (path.length === 2 && path[0] === "DefaultClient")) && this.clientCall(last, args, n)) return;
@@ -1110,7 +2331,7 @@ class GoFile {
   }
 
   /** `[]string{"a", "b"}` (or a const/var holding one) -> one fact per element; otherwise dynamic. */
-  private topicList(node: SyntaxNode, n: SyntaxNode, dir: "producers" | "consumers", framework: string) {
+  private topicList(node: SyntaxNode, n: SyntaxNode, dir: "producers" | "consumers", framework: string, system = "kafka") {
     const f = this.f;
     let u = f.unwrap(node);
     if (u.type === "identifier") {
@@ -1120,11 +2341,11 @@ class GoFile {
     if (u.type === "composite_literal" && u.childForFieldName("type")?.type === "slice_type") {
       const els = named(u.childForFieldName("body")).filter((x) => x.type === "literal_element");
       if (els.length) {
-        for (const el of els) this.message(dir, el, n, framework);
+        for (const el of els) this.message(dir, el, n, framework, system);
         return;
       }
     }
-    this.message(dir, node.type === "composite_literal" ? null : node, n, framework);
+    this.message(dir, node.type === "composite_literal" ? null : node, n, framework, system);
   }
 
   /** kafka-go Reader/WriterConfig literal: `Topic` (string) and, for readers, `GroupTopics` ([]string). */

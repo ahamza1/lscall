@@ -1,16 +1,35 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { ExtractContext } from "../extractors/types.js";
 
-const SKIP_DIRS = new Set(["node_modules", "dist", "build", ".git", ".lscall", "coverage", ".next", ".turbo", "target"]);
+const SKIP_DIRS = new Set(["node_modules", "dist", "build", ".git", ".lscall", "coverage", ".next", ".turbo", "target", ".venv", "site-packages", "__pycache__", ".tox", ".gradle", ".terraform"]);
 
-function walk(dir: string, out: string[]) {
-  for (const name of readdirSync(dir).sort()) {
+/**
+ * Regular files under `dir`, sorted walk. Symlinks are followed, except dangling ones and links back to a directory
+ * being walked (`parents`, real paths). Unreadable entries and Python virtual environments are skipped.
+ */
+function walk(dir: string, out: string[], parents: ReadonlySet<string> = new Set()) {
+  let names: string[];
+  let real: string;
+  try {
+    names = readdirSync(dir).sort();
+    real = realpathSync(dir);
+  } catch {
+    return;
+  }
+  if (parents.has(real) || names.includes("pyvenv.cfg")) return;
+  const chain = new Set(parents).add(real);
+  for (const name of names) {
     if (SKIP_DIRS.has(name)) continue;
     const p = join(dir, name);
-    const st = statSync(p);
-    if (st.isDirectory()) walk(p, out);
+    let st: Stats;
+    try {
+      st = statSync(p);
+    } catch {
+      continue; // dangling or self-referencing symlink, no permission
+    }
+    if (st.isDirectory()) walk(p, out, chain);
     else if (st.isFile()) out.push(p);
   }
 }

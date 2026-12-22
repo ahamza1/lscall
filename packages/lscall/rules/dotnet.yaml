@@ -13,7 +13,13 @@
 # ([Table("x")] > ToTable("x") > DbSet property name) and calleePath [<DbSet property>, ...methods]
 # (outermost call of each chain only). Read vs write is decided by the LAST method of the chain.
 #
+# Semantic facts of the extractor, not rules: routes, HttpClient, Kafka, MassTransit
+# and Apache.NMS (languages/dotnet-nms.ts).
+#
 # Known grammar gaps:
+# - Elasticsearch: a client-wide DefaultIndex(..) is not read; such calls target db:elastic.
+# - A connection returned by a project class (`_context.CreateConnection()`) is bound by its declared return type
+#   (languages/dotnet-connections.ts); a generic method or a delegate returning one is not.
 # - AWS request objects built outside the call (`var req = new PutObjectRequest { .. }`) resolve only
 #   when the variable is a same-file single assignment (the extractor then passes the `new` expression).
 # - MongoDB: an injected IMongoCollection<T> with no visible GetCollection("x") has no name (no edge).
@@ -24,7 +30,7 @@
 #   not on the `using Dapper;` import.
 pack: dotnet
 version: "1.0.0"
-description: AWS SDK for .NET (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Azure Blob / Service Bus / Key Vault / OpenAI, GCP Pub/Sub, OpenAI, Anthropic, RabbitMQ.Client, MongoDB.Driver, Stripe.net, StackExchange.Redis (incl. pub/sub + streams), Dapper / ADO.NET, EF Core.
+description: AWS SDK for .NET (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Azure Blob / Service Bus / Key Vault / OpenAI, GCP Pub/Sub, OpenAI, Anthropic, RabbitMQ.Client, MongoDB.Driver, Stripe.net, StackExchange.Redis (incl. pub/sub + streams), Dapper / ADO.NET (incl. DB2, Oracle, stored procedures), EF Core, Elasticsearch / NEST, Twilio, SendGrid.
 languages: [cs]
 rules:
   # ================================================================== AWS S3
@@ -294,7 +300,7 @@ rules:
     edgeKind: queries
     confidence: exact
     match:
-      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, Microsoft.Data.Sqlite, System.Data, System.Data.Common, Dapper]
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, MySql.Data.MySqlClient, Microsoft.Data.Sqlite, System.Data, System.Data.Common, System.Data.Odbc, System.Data.OleDb, Oracle.ManagedDataAccess.Client, "IBM.Data.*", Dapper]
       callPattern: "Query|QueryAsync|QueryFirst|QueryFirstAsync|QueryFirstOrDefault|QueryFirstOrDefaultAsync|QuerySingle|QuerySingleAsync|QuerySingleOrDefault|QuerySingleOrDefaultAsync|QueryMultiple|QueryMultipleAsync|ExecuteScalar|ExecuteScalarAsync|ExecuteReader|ExecuteReaderAsync"
       argLiteral: { index: 0 }
     capture:
@@ -310,7 +316,7 @@ rules:
     edgeKind: writes_to
     confidence: exact
     match:
-      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, Microsoft.Data.Sqlite, System.Data, System.Data.Common, Dapper]
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, MySql.Data.MySqlClient, Microsoft.Data.Sqlite, System.Data, System.Data.Common, System.Data.Odbc, System.Data.OleDb, Oracle.ManagedDataAccess.Client, "IBM.Data.*", Dapper]
       callPattern: "Execute|ExecuteAsync"
       argLiteral: { index: 0 }
     capture:
@@ -327,8 +333,8 @@ rules:
     confidence: exact
     match:
       on: new
-      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, Microsoft.Data.Sqlite]
-      constructor: [SqlCommand, NpgsqlCommand, MySqlCommand, SqliteCommand]
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, MySql.Data.MySqlClient, Microsoft.Data.Sqlite, System.Data, System.Data.Common, System.Data.Odbc, System.Data.OleDb, Oracle.ManagedDataAccess.Client, "IBM.Data.*", Dapper]
+      constructor: [SqlCommand, NpgsqlCommand, MySqlCommand, SqliteCommand, DB2Command, OracleCommand, OdbcCommand, OleDbCommand, SqlDataAdapter, DB2DataAdapter]
       argLiteral: { index: 0 }
     capture:
       table: "arg0|sqlTable|lower"
@@ -1112,3 +1118,115 @@ rules:
     target:
       idTemplate: "queue:firehose:{stream}"
       label: "Firehose {stream}"
+
+  # ================================================================== stored procedures
+  # languages/dotnet-sql.ts reports the procedure as the named argument `StoredProcedure` (= `EXEC <name>`) for
+  # CommandType.StoredProcedure commands and for EXEC / CALL texts, and withholds the text from the table rules.
+  - id: sql-procedure-command
+    description: "new SqlCommand|DB2Command(\"p\", conn) { CommandType = CommandType.StoredProcedure }, new SqlCommand(\"EXEC p\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, MySql.Data.MySqlClient, Microsoft.Data.Sqlite, System.Data, System.Data.Common, System.Data.Odbc, System.Data.OleDb, Oracle.ManagedDataAccess.Client, "IBM.Data.*", Dapper]
+    capture:
+      proc: "kwarg:StoredProcedure|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: sql-procedure-call
+    description: "cmd.CommandText = \"p\", Dapper conn.Query(\"p\", args, commandType: CommandType.StoredProcedure), EF Core FromSqlRaw|ExecuteSqlRaw(\"EXEC p\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, MySql.Data.MySqlClient, Microsoft.Data.Sqlite, System.Data, System.Data.Common, System.Data.Odbc, System.Data.OleDb, Oracle.ManagedDataAccess.Client, "IBM.Data.*", Dapper, Microsoft.EntityFrameworkCore]
+      callPattern: "**"
+    capture:
+      proc: "kwarg:StoredProcedure|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: adonet-command-text
+    description: "var cmd = conn.CreateCommand(); cmd.CommandText = \"SELECT ... FROM orders\" (reported as the call `CommandText(text)`) -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [Microsoft.Data.SqlClient, System.Data.SqlClient, Npgsql, MySqlConnector, MySql.Data, MySql.Data.MySqlClient, Microsoft.Data.Sqlite, System.Data, System.Data.Common, System.Data.Odbc, System.Data.OleDb, Oracle.ManagedDataAccess.Client, "IBM.Data.*", Dapper]
+      callPattern: "CommandText"
+      argLiteral: { index: 0 }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== Elasticsearch / NEST
+  # languages/dotnet.ts reads the index from `s => s.Index("orders")`, `new SearchRequest("orders")` or the positional
+  # forms and passes it as the named argument `index`; without one the client default applies (db:elastic).
+  - id: elastic-read
+    description: "es.SearchAsync<T>(s => s.Index(\"orders\")...) -> reads db:elastic:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: [Elastic.Clients.Elasticsearch, "Elastic.Clients.Elasticsearch.*", Nest]
+      callPattern: "Search|SearchAsync|Get|GetAsync|GetSource|GetSourceAsync|Source|SourceAsync|Count|CountAsync|Exists|ExistsAsync|DocumentExists|DocumentExistsAsync|SourceExists|SourceExistsAsync|ExistsSource|ExistsSourceAsync|MultiGet|MultiGetAsync|MultiSearch|MultiSearchAsync|Scroll|ScrollAsync"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-write
+    description: "es.IndexAsync(doc, i => i.Index(\"orders\")), BulkAsync(b => b.Index(\"orders\")...) -> writes db:elastic:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [Elastic.Clients.Elasticsearch, "Elastic.Clients.Elasticsearch.*", Nest]
+      callPattern: "Index|IndexAsync|IndexDocument|IndexDocumentAsync|IndexMany|IndexManyAsync|Create|CreateAsync|CreateDocument|CreateDocumentAsync|Update|UpdateAsync|UpdateByQuery|UpdateByQueryAsync|Delete|DeleteAsync|DeleteByQuery|DeleteByQueryAsync|DeleteMany|DeleteManyAsync|Bulk|BulkAsync|BulkAll"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  # ================================================================== SaaS clients
+  - id: twilio-api
+    description: "MessageResource.CreateAsync(..), CallResource.Create(..) (any Twilio.Rest *Resource) -> saas:twilio"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [Twilio.Rest, "Twilio.Rest.*"]
+      callPattern: "Create|CreateAsync|Fetch|FetchAsync|Read|ReadAsync|Update|UpdateAsync|Delete|DeleteAsync"
+    target:
+      idTemplate: "saas:twilio"
+      label: "Twilio API"
+
+  - id: sendgrid-mail
+    description: "new SendGridClient(key).SendEmailAsync(msg) -> saas:sendgrid"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: SendGrid
+      constructor: [SendGridClient, ISendGridClient]
+      callPattern: "SendEmailAsync|RequestAsync|MakeRequest"
+    target:
+      idTemplate: "saas:sendgrid"
+      label: "SendGrid Mail"

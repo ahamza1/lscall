@@ -52,7 +52,8 @@
       "target": "service:billing-svc"
     },
     "http:POST:/refunds/{id}|http_call|service:billing-svc": {
-      "confidence": "exact",
+      "ambiguityReason": "no NestJS application that serves this controller is visible, so a global prefix or version may be missing",
+      "confidence": "inferred",
       "count": 1,
       "id": "http:POST:/refunds/{id}|http_call|service:billing-svc",
       "kind": "http_call",
@@ -189,7 +190,7 @@
     "service:web-app": []
   },
   "meta": {
-    "contentDigest": "4185f65d008dfb8aa68adfae9d3e39dd8d9b460028655c1ec95707b9fd0e4465",
+    "contentDigest": "649962f859c43e41f43e4fe8312084e43d4150f5a0069dc1ed0a6fa5d1d116ed",
     "coverage": {
       "filesScanned": 5,
       "unresolvedCount": 1
@@ -291,7 +292,7 @@
       "service": "billing-svc"
     },
     "http:POST:/refunds/{id}": {
-      "confidence": "exact",
+      "confidence": "inferred",
       "id": "http:POST:/refunds/{id}",
       "kind": "route",
       "label": "POST /refunds/{id}",

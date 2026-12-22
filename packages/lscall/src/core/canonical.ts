@@ -45,20 +45,66 @@ export function edgeId(source: string, kind: string, target: string): string {
 //   db:<system>:<name>         data      system ∈ sql|prisma|mongo|redis|elastic|dynamodb|firestore|...
 //                                         relational tables from SQL/drizzle/typeorm/pg -> db:sql:<table>
 //                                         Prisma models (schema + client) -> db:prisma:<model>
-//   queue:<system>:<name>      messaging system ∈ sqs|sns|rabbitmq|bullmq|asyncapi|pubsub|servicebus
+//                                         stored procedures -> db:sql:proc:<name>; SQL Server's `dbo.` is dropped
+//                                         analytics/vector stores: clickhouse|snowflake|pinecone|qdrant|weaviate
+//   queue:<system>:<name>      messaging system ∈ sqs|sns|rabbitmq|bullmq|asyncapi|pubsub|servicebus|
+//                                         jms (every JMS/ActiveMQ/STOMP client, `/queue/` and `/topic/` stripped)|
+//                                         nats (subject)|temporal (workflow or activity type)|inngest (event)|
+//                                         cloudflare (queue name)
 //   kafka:<topic>              messaging (Phase 1, unchanged)
 //   saas:<vendor>              saas      e.g. saas:stripe, saas:openai
 //   cloud:<service>[:<name>]   cloud     e.g. cloud:s3:invoices, cloud:s3
 //   telemetry:<vendor>         telemetry e.g. telemetry:sentry; secrets: cloud:secretsmanager[:name] tagged layer telemetry
 //   graphql:<Type>.<field>     domain    Type ∈ Query|Mutation|Subscription
 //   grpc:<pkg.Service>/<Method> domain
+//   trpc:<router.path>         domain    e.g. trpc:orders.byId (kind rpc)
+//   mcp:<server>/<tool>        domain    MCP tool (kind rpc)
 // Name segments are trimmed; db/queue names are lower-cased (SQL & ORM identifiers are case-insensitive
 // in practice and Prisma clients expose `prisma.orderItem` for `model OrderItem`).
 
 const seg = (s: string) => s.trim();
 
+/**
+ * Canonical relational object name, shared by every producer of `db:sql:*` ids: identifier quoting is removed
+ * (`[dbo].[Orders]`, `"dbo"."Orders"`, `` `Orders` ``) and SQL Server's default schema is dropped together with
+ * the database in front of it (`dbo.Orders`, `Shop.dbo.Orders`, `Shop..Orders` -> `Orders`), because ORMs on the
+ * same database emit the bare name. Other schemas are significant and kept (`sales.orders`).
+ */
+export function canonicalSqlName(raw: string): string {
+  const parts = splitSqlName(raw);
+  const schema = parts.length > 1 ? parts[parts.length - 2].toLowerCase() : undefined;
+  return schema === "dbo" || schema === "" ? parts[parts.length - 1] : parts.join(".");
+}
+
+/** Split a possibly quoted, dotted SQL name into unquoted parts (dots inside quotes do not split). */
+function splitSqlName(raw: string): string[] {
+  const parts: string[] = [];
+  const re = /\s*(?:\[([^\]]*)\]|"([^"]*)"|`([^`]*)`|((?:\$\{[^}]*\}|[^.])*))\s*(\.|$)/y;
+  const s = raw.trim();
+  while (re.lastIndex <= s.length) {
+    const m = re.exec(s);
+    if (!m) return [s.replace(/[[\]"`]/g, "")]; // malformed quoting: keep the text, drop the quotes
+    parts.push((m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim());
+    if (m[5] !== ".") break;
+  }
+  return parts;
+}
+
 export function dbId(system: string, name: string): string {
-  return `db:${seg(system).toLowerCase()}:${seg(name).toLowerCase()}`;
+  const sys = seg(system).toLowerCase();
+  return `db:${sys}:${(sys === "sql" ? canonicalSqlName(name) : seg(name)).toLowerCase()}`;
+}
+
+/** Stored procedure / function: `db:sql:proc:<name>` (the `:` cannot occur in a table id, so they never collide). */
+export function sqlProcId(name: string): string {
+  return `db:sql:proc:${canonicalSqlName(name).toLowerCase()}`;
+}
+
+/** Re-canonicalize a rendered id (rule templates build `db:sql:{table}` ids by plain substitution). */
+export function canonicalizeId(id: string): string {
+  const m = /^db:sql:(proc:)?(.+)$/s.exec(id);
+  if (!m || m[2].includes("<dynamic>")) return id;
+  return m[1] ? sqlProcId(m[2]) : dbId("sql", m[2]);
 }
 
 export function queueId(system: string, name: string): string {
@@ -79,6 +125,25 @@ export function graphqlId(type: string, field: string): string {
 
 export function grpcId(serviceFqn: string, method: string): string {
   return `grpc:${seg(serviceFqn)}/${seg(method)}`;
+}
+
+export function trpcId(path: string): string {
+  return `trpc:${seg(path)}`;
+}
+
+export function mcpId(server: string, tool: string): string {
+  return `mcp:${seg(server)}/${seg(tool)}`;
+}
+
+/** Contract, manifest or config file (OpenAPI, serverless.yml, Ingress, wrangler.toml): it describes routes, it does not serve them. */
+export function isDataFile(file: string): boolean {
+  return /\.(?:ya?ml|jsonc?|toml)$/i.test(file);
+}
+
+/** Protocol of an `rpc` node, from its id. */
+export type RpcProtocol = "grpc" | "trpc" | "mcp";
+export function rpcProtocol(id: string): RpcProtocol {
+  return id.startsWith("trpc:") ? "trpc" : id.startsWith("mcp:") ? "mcp" : "grpc";
 }
 
 /** Default layer of a node from its canonical id (used when an extractor/rule did not set one). */

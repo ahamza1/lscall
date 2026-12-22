@@ -13,8 +13,9 @@
 #
 # Framework semantics that the rule grammar cannot express (Spring routes, @KafkaListener,
 # KafkaTemplate, RestTemplate/WebClient/RestClient/Feign, gRPC stubs/servers, @SqsListener,
-# @RabbitListener, @JmsListener, RabbitTemplate/AmqpTemplate, JmsTemplate/JmsClient, Redis pub/sub + streams)
-# are emitted by jvm.ts as semantic facts, NOT here.
+# @RabbitListener, @JmsListener, RabbitTemplate/AmqpTemplate, JmsTemplate/JmsClient, Redis pub/sub + streams,
+# JAX-RS + REST clients, reactive messaging, plain JMS / @MessageDriven / Camel, Ktor)
+# are emitted by jvm.ts and jvm-*.ts as semantic facts, NOT here.
 #
 # Synthetic kwargs from jvm.ts used below:
 #   - builder setters, also nested (`PutEventsRequest.builder().entries(e -> e.eventBusName("b"))` -> kwarg:eventBusName);
@@ -23,12 +24,20 @@
 #   - MongoTemplate: kwarg:collection = the collection-name argument, else the entity class's @Document collection;
 #   - `TopicName.of(p, "t")` / `ProjectSubscriptionName.of(p, "s")` arguments -> kwarg:topic / kwarg:subscription;
 #   - `new XBuilder()...a(1)...buildClient()` chains are creations (on: new) of the built client (`SecretClient`,
-#     `ServiceBusSenderClient`, ...) with the setters as kwargs.
+#     `ServiceBusSenderClient`, ...) with the setters as kwargs;
+#   - Elasticsearch: kwarg:index from the
+#     request lambda / builder / `new SearchRequest("i")`; SimpleJdbcCall: kwarg:procedure = [schema.][catalog.]name.
+# Panache entity classes, instances and repositories bind with module io.quarkus.panache, constructor
+# PanacheEntity | PanacheRepository | PanacheMongoEntity | PanacheMongoRepository and ctorArg0 = table / collection.
+# JDBC: jvm-jdbc.ts presents driver classes and chains (`ds.getConnection().prepareStatement(..)`,
+# `con.createStatement().executeQuery(..)`) as calls on java.sql Connection / Statement.
+# Table and collection names derived from a class name carry a note, so those edges are inferred.
 #
 # Canonical ids (mirror the TS packs): db:sql:<table> (lower-cased), db:redis, db:mongo:<collection>,
 # db:dynamodb:<table>, cloud:s3:<bucket> (bucket as written), queue:sqs|sns|pubsub|servicebus|rabbitmq|redis|
-# kinesis|firehose|eventbridge:<name>, cloud:lambda:<fn>, cloud:secretsmanager:<id>, cloud:azureblob:<c>,
-# cloud:keyvault:<secret>, saas:stripe|openai|anthropic|gemini|bedrock|azure-openai.
+# kinesis|firehose|eventbridge:<name>, db:sql:proc:<procedure>, db:elastic[:<index>],
+# cloud:lambda:<fn>, cloud:secretsmanager:<id>, cloud:azureblob:<c>,
+# cloud:keyvault:<secret>, saas:stripe|openai|anthropic|gemini|bedrock|azure-openai|twilio|sendgrid.
 #
 # Known grammar gaps:
 # - JPQL (`em.createQuery("SELECT n FROM Notification n")`) names entities, not tables: not modelled.
@@ -36,16 +45,16 @@
 # - Kotlin AWS SDK DSL (`s3.putObject { bucket = "x" }`) is not modelled.
 pack: jvm
 version: "1.0.0"
-description: JPA / Spring Data, JdbcTemplate / JDBC, Spring Data Redis, Jedis, MongoDB, AWS SDK v2 (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Spring Cloud AWS, RabbitMQ, GCP Pub/Sub, Azure (Service Bus, Blob, Key Vault, OpenAI), LLM SDKs, Stripe Java.
+description: JPA / Spring Data, JdbcTemplate / JDBC, Spring Data Redis, Jedis, MongoDB, AWS SDK v2 (S3, SQS, SNS, DynamoDB, Lambda, Secrets Manager, EventBridge, Kinesis, Firehose, Bedrock), Spring Cloud AWS, RabbitMQ, Elasticsearch, Quarkus Panache, Twilio, SendGrid, GCP Pub/Sub, Azure (Service Bus, Blob, Key Vault, OpenAI), LLM SDKs, Stripe Java.
 languages: [java, kotlin]
 rules:
   # ================================================================== JPA / Spring Data
   - id: jpa-entity
-    description: "@Entity [@Table(name = \"x\")] class X -> service queries db:sql:<table> (inferred from the mapping alone)"
+    description: "@Entity [@Table(name = \"x\")] class X -> service queries db:sql:<table> (exact name; inferred when derived from the class name)"
     layer: data
     nodeKind: table
     edgeKind: queries
-    confidence: inferred
+    confidence: exact
     match:
       on: new
       importPrefix: [jakarta.persistence, javax.persistence]
@@ -143,13 +152,190 @@ rules:
     match:
       importPrefix: java.sql
       constructor: [Connection, Statement, PreparedStatement]
-      callPattern: "prepareStatement|prepareCall|executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch"
+      callPattern: "prepareStatement|executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch"
       argLiteral: { index: 0 }
     capture:
       table: "arg0|sqlTable|lower"
     target:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
+
+  # ================================================================== Stored procedures (db:sql:proc:<name>)
+  - id: jdbc-prepare-call
+    description: "connection.prepareCall(\"{call p(?)}\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [java.sql, javax.sql, "org.springframework.jdbc*"]
+      callPattern: "**.prepareCall"
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: jdbc-call-text
+    description: "CALL p(..) / EXEC p / {call p(..)} as the SQL text of a statement, JdbcTemplate, JdbcClient or native query -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [java.sql, "org.springframework.jdbc*", jakarta.persistence, javax.persistence]
+      constructor: [Connection, Statement, PreparedStatement, JdbcTemplate, NamedParameterJdbcTemplate, JdbcOperations, NamedParameterJdbcOperations, JdbcClient, EntityManager]
+      callPattern: "prepareStatement|executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch|query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|update|batchUpdate|sql|createNativeQuery"
+      # only text that starts like a call: other (dynamic) SQL belongs to the table rules
+      argLiteral: { index: 0, pattern: "^\\s*(?:\\{|[Cc][Aa][Ll][Ll]\\b|[Ee][Xx][Ee][Cc])" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: spring-simple-jdbc-call
+    description: "new SimpleJdbcCall(ds).withSchemaName(\"s\").withProcedureName(\"p\") / withFunctionName -> db:sql:proc:[<s>.]<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.jdbc.core.simple*"
+      callPattern: ["**.withProcedureName", "**.withFunctionName", "**.withProcedureName.**", "**.withFunctionName.**"]
+    capture:
+      proc: "kwarg:procedure|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: jpa-stored-procedure-query
+    description: "entityManager.createStoredProcedureQuery(\"p\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [jakarta.persistence, javax.persistence, org.hibernate]
+      callPattern: "createStoredProcedureQuery|createStoredProcedureCall"
+    capture:
+      proc: "arg0|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: spring-stored-procedure
+    description: "class X extends StoredProcedure { super(ds, \"p\") } (synthetic creation from jvm-jdbc.ts) -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "org.springframework.jdbc.object"
+      constructor: StoredProcedure
+    capture:
+      proc: "kwarg:procedure|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: spring-generic-stored-procedure
+    description: "GenericStoredProcedure p; p.setSql(\"p\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.jdbc.object"
+      constructor: GenericStoredProcedure
+      callPattern: setSql
+    capture:
+      proc: "arg0|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: jpa-stored-procedure-mapping
+    description: "@NamedStoredProcedureQuery(procedureName = \"p\") / Spring Data @Procedure(\"p\") -> db:sql:proc:<p> (synthetic creations from jvm.ts)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: [jakarta.persistence, "org.springframework.data.jpa.repository.query"]
+      constructor: [NamedStoredProcedureQuery, Procedure]
+    capture:
+      proc: "arg0|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  # ================================================================== Quarkus Panache (bindings from jvm.ts: entity classes, their instances, repositories)
+  - id: panache-read
+    description: "Order.find(..) / orders.listAll() on a Panache entity or repository -> db:sql:<name>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: io.quarkus.panache
+      constructor: [PanacheEntity, PanacheRepository]
+      callPattern: "find|findById|findByIdOptional|findByIds|findAll|list|listAll|stream|streamAll|count"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: panache-write
+    description: "Order.persist(..) / orders.deleteById(..) on a Panache entity or repository -> db:sql:<name>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: io.quarkus.panache
+      constructor: [PanacheEntity, PanacheRepository]
+      callPattern: "persist|persistAndFlush|persistOrUpdate|update|delete|deleteAll|deleteById"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: panache-mongo-read
+    description: "Order.find(..) / orders.listAll() on a Panache MongoDB entity or repository -> db:mongo:<name>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: io.quarkus.panache
+      constructor: [PanacheMongoEntity, PanacheMongoRepository]
+      callPattern: "find|findById|findByIdOptional|findByIds|findAll|list|listAll|stream|streamAll|count"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{table}"
+      label: "Mongo {table}"
+
+  - id: panache-mongo-write
+    description: "Order.persist(..) / orders.deleteById(..) on a Panache MongoDB entity or repository -> db:mongo:<name>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: io.quarkus.panache
+      constructor: [PanacheMongoEntity, PanacheMongoRepository]
+      callPattern: "persist|persistAndFlush|persistOrUpdate|update|delete|deleteAll|deleteById"
+    capture:
+      table: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{table}"
+      label: "Mongo {table}"
 
   # ================================================================== Redis
   - id: spring-data-redis
@@ -300,6 +486,33 @@ rules:
     target:
       idTemplate: "saas:stripe"
       label: "Stripe"
+
+  # ================================================================== Twilio, SendGrid
+  - id: twilio-java
+    description: "Message.creator(to, from, body).create() (com.twilio.rest.*) -> saas:twilio"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "com.twilio.rest*"
+      callPattern: ["creator|reader|fetcher|updater|deleter", "creator|reader|fetcher|updater|deleter.**"]
+    target:
+      idTemplate: "saas:twilio"
+      label: "Twilio"
+
+  - id: sendgrid-java
+    description: "new SendGrid(key).api(request) -> saas:sendgrid"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "com.sendgrid*"
+      callPattern: "api|makeCall"
+    target:
+      idTemplate: "saas:sendgrid"
+      label: "SendGrid"
 
   # ================================================================== GCP / Google AI (import-level dependencies)
   # One `uses`/`queries` edge per file that imports the SDK: the target ids carry no resource name
@@ -833,6 +1046,57 @@ rules:
     target:
       idTemplate: "db:mongo:{collection}"
       label: "Mongo {collection}"
+
+  # ================================================================== Elasticsearch
+  - id: elasticsearch-java-read
+    description: "client.search(s -> s.index(..), X.class) (Java API client, RestHighLevelClient) -> db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: ["co.elastic.clients*", "org.elasticsearch.client*"]
+      constructor: [ElasticsearchClient, ElasticsearchAsyncClient, RestHighLevelClient]
+      callPattern: "search|searchAsync|get|getAsync|count|countAsync|msearch|mget|exists|scroll"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elasticsearch-java-write
+    description: "client.index(i -> i.index(..).document(..)) (Java API client, RestHighLevelClient) -> db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: ["co.elastic.clients*", "org.elasticsearch.client*"]
+      constructor: [ElasticsearchClient, ElasticsearchAsyncClient, RestHighLevelClient]
+      callPattern: ["index|indexAsync|bulk|bulkAsync|update|updateAsync|delete|deleteAsync|create|updateByQuery|deleteByQuery", "indices.create|delete"]
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: spring-data-elasticsearch-repository
+    description: "repository calls on `interface XRepository extends ElasticsearchRepository<X, ID>` -> db:elastic:<X's @Document indexName>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "org.springframework.data.elasticsearch*"
+      constructor: [ElasticsearchRepository, ReactiveElasticsearchRepository]
+      callPattern: "*"
+    capture:
+      index: "ctorArg0|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      label: "Elastic {index}"
 
   # ================================================================== GCP Pub/Sub
   - id: gcp-pubsub-publisher-jvm

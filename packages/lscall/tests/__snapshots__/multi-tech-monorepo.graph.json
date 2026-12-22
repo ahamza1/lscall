@@ -196,6 +196,7 @@
       "target": "db:sql:invoices"
     },
     "service:files-svc|reads_from|cloud:s3:acme-uploads-dev": {
+      "ambiguityReason": "process.env.UPLOADS_BUCKET from packages/files-svc/.env.example",
       "confidence": "inferred",
       "count": 1,
       "id": "service:files-svc|reads_from|cloud:s3:acme-uploads-dev",
@@ -636,7 +637,7 @@
     ]
   },
   "meta": {
-    "contentDigest": "af23bc788c714e0ee8fd11c4e2927479c49b0191c9f18e3f59e672c00228ae3f",
+    "contentDigest": "fa911bd3358308c9b65eed86c60577264188414a22f946b9a6e4792a7d2915c6",
     "coverage": {
       "filesScanned": 10,
       "unresolvedCount": 1

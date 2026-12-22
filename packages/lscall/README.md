@@ -152,8 +152,9 @@ Every node and edge belongs to a layer: `domain`, `data`, `messaging`, `saas`, `
 | `grpc:<pkg.Service>/<Method>` | `grpc:shop.Cart/AddItem` |
 | `graphql:<Type>.<field>` | `graphql:Query.user` |
 | `kafka:<topic>` | `kafka:orders.created` |
-| `queue:<system>:<name>` | `queue:redis:jobs` |
-| `db:<system>:<name>` | `db:postgres:orders` |
+| `queue:<system>:<name>` | `queue:redis:jobs`, `queue:jms:orders` |
+| `db:<system>:<name>` | `db:sql:orders`, `db:mongo:events` |
+| `db:sql:proc:<name>` | `db:sql:proc:close_month` |
 | `saas:<vendor>`, `cloud:<service>[:<name>]` | `saas:stripe`, `cloud:lambda:resize` |
 
 ## Configuration
@@ -191,17 +192,23 @@ SDK support is declared in YAML rule packs. Built-in packs live in [`rules/`](ru
 
 | Language | Parser | Frameworks and clients |
 | --- | --- | --- |
-| TypeScript, JavaScript | ts-morph | Express, Fastify, NestJS, Next.js route handlers, fetch, axios, kafkajs, `@grpc/grpc-js` |
-| Python | tree-sitter | FastAPI, Flask, Django, requests, httpx, Celery, confluent-kafka, aiokafka, pika, grpcio, SQLAlchemy |
-| Go | tree-sitter | net/http, gin, chi, echo, gorilla/mux, gRPC, kafka-go, sarama, database/sql, GORM |
-| Java, Kotlin | tree-sitter | Spring Boot, `@KafkaListener`, RestTemplate, WebClient, JPA, gRPC |
-| C# | tree-sitter | ASP.NET Core, HttpClient, Confluent.Kafka, MassTransit, EF Core, gRPC |
+| TypeScript, JavaScript | ts-morph | Express, Fastify, NestJS, Next.js route handlers, Hono, Koa, fetch, axios, ky, got, kafkajs, Drizzle, `@grpc/grpc-js` |
+| Python | tree-sitter | FastAPI, Flask, Django, Django REST Framework, requests, httpx, aiohttp, Celery, confluent-kafka, aiokafka, pika, grpcio, SQLAlchemy, SQLModel |
+| Go | tree-sitter | net/http, gin, chi, echo, fiber, gorilla/mux, gRPC, kafka-go, sarama, database/sql, GORM |
+| Java, Kotlin | tree-sitter | Spring Boot, Quarkus, JAX-RS, MicroProfile REST Client and Reactive Messaging, Ktor, JMS, Camel (JMS endpoints), `@KafkaListener`, RestTemplate, WebClient, JPA, Panache, JDBC, gRPC |
+| C# | tree-sitter | ASP.NET Core, HttpClient, Confluent.Kafka, MassTransit, Apache.NMS, EF Core, ADO.NET, gRPC |
 | Ruby | tree-sitter | Rails, Sinatra, Net::HTTP, Faraday, ActiveRecord, Sidekiq, Karafka |
 | Rust | tree-sitter | axum, actix-web, Rocket, reqwest, tonic, rdkafka, sqlx |
 
 The built-in rule packs also cover AI providers (OpenAI, Anthropic, Gemini, AWS Bedrock), SaaS SDKs (Stripe, Twilio, SendGrid, Auth0), AWS, GCP and Azure services, and common ORMs, databases, caches and brokers (Prisma, TypeORM, MongoDB, Redis, RabbitMQ and others). Run `lscall rules list` for the complete list.
 
-Contract files are also read: OpenAPI 3.x and Swagger 2.0, `.proto`, GraphQL SDL, AsyncAPI v2 and v3, Prisma schemas and SQL migrations.
+Contract files are also read: OpenAPI 3.x and Swagger 2.0, `.proto`, GraphQL SDL, AsyncAPI v2 and v3, Prisma schemas, SQL migrations and Terraform resources.
+
+### What a scan skips
+
+`scan` prints a warning, and never skips silently, when it finds a known SDK that no rule covers, a minified bundle, `.vue` or `.svelte` components, or a language whose grammar pack is missing.
+
+A route whose mount prefix cannot be resolved is `inferred` with an `ambiguityReason`, never `exact`.
 
 ## Determinism
 

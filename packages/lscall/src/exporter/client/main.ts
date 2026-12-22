@@ -3,7 +3,7 @@
  * core/project.ts and core/reducer.ts (same code the unit tests exercise).
  * Rules: all data reaches the DOM through textContent / setAttribute / createElementNS only.
  */
-import { edgeLayer, layerOfId } from "../../core/canonical.js";
+import { edgeLayer, layerOfId, rpcProtocol } from "../../core/canonical.js";
 import { projectGraph } from "../../core/project.js";
 import { callStrip, defaultFocusId, displayName, groupIdOf, groupLabel, impactOf, opLabel, projectOverview, projectServiceFocus } from "../../core/overview.js";
 import type { OverviewEdge, OverviewGraph, OverviewNode, ServiceFocus } from "../../core/overview.js";
@@ -349,7 +349,7 @@ function boot(): void {
         const outs = (graph.outgoingById[id] || []).length;
         ioCounts(g, box.w - 16, 39, ins, outs, "Called by " + plural(ins, "edge"), "Calls " + plural(outs, "edge"));
         const owner = n.service && n.service !== "unknown" && n.service.toLowerCase() !== displayName(n).toLowerCase() ? n.service : n.kind === "service" ? nodeLayer(id) : "";
-        catLine(g, 16, 20, nodeLayer(id), ((NODE_PROTO[n.kind] || kindWord(n.kind)) + (owner ? " \u00b7 " + owner : "")).toUpperCase());
+        catLine(g, 16, 20, nodeLayer(id), ((n.kind === "rpc" ? RPC_PROTO[rpcProtocol(id)] : NODE_PROTO[n.kind] || kindWord(n.kind)) + (owner ? " \u00b7 " + owner : "")).toUpperCase());
         if (n.confidence !== "exact") svg("text", { class: "conftag conf-" + n.confidence, x: box.w - 16, y: 20, "text-anchor": "end" }, g, n.confidence);
       }
       if (isDiff && (isChanged(n) || n.blastRadius)) {
@@ -796,6 +796,7 @@ function boot(): void {
     svg("circle", { class: "ldot layer-" + layer, cx: x + 3.5, cy: y - 3.5, r: 3.5 }, parent);
     svg("text", { class: "cat", x: x + 12, y }, parent, text);
   }
+  const RPC_PROTO: Record<string, string> = { grpc: "gRPC", trpc: "tRPC", mcp: "MCP" };
   const NODE_PROTO: Record<string, string> = { route: "HTTP", rpc: "gRPC", graphql_op: "GraphQL", queue: "Topic", handler: "Handler", external_api: "External API", cloud_resource: "Cloud", datastore: "Datastore", table: "Table", telemetry: "Telemetry", client: "Client", service: "Service" };
 
   function badge(parent: SVGElement, id: string, dir: "downstream" | "upstream", cx: number, cy: number, open: boolean): void {
@@ -1661,7 +1662,8 @@ function boot(): void {
     queue: "Topic / queue", datastore: "Datastore", table: "Table", external_api: "External API", cloud_resource: "Cloud resource", telemetry: "Telemetry",
   };
   const kindWord = (k: string) => KIND_WORD[k] || k;
-  const EDGE_WORD: Record<string, string> = { http_call: "HTTP", rpc_call: "gRPC", graphql_call: "GraphQL", publishes: "publishes", consumes: "consumes", queries: "queries", reads_from: "reads", writes_to: "writes", uses: "uses" };
+  const nodeWord = (id: string, k: string) => (k !== "rpc" ? kindWord(k) : rpcProtocol(id) === "mcp" ? "MCP tool" : RPC_PROTO[rpcProtocol(id)] + " method");
+  const EDGE_WORD: Record<string, string> = { http_call: "HTTP", rpc_call: "RPC", graphql_call: "GraphQL", publishes: "publishes", consumes: "consumes", queries: "queries", reads_from: "reads", writes_to: "writes", uses: "uses" };
   const edgeWord = (k: string) => EDGE_WORD[k] || k.replace(/_/g, " ");
   const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
   const LAYER_WORD: Record<string, string> = { saas: "SaaS" };
@@ -1892,7 +1894,7 @@ function boot(): void {
       }
       startBody();
       const p = card.ports;
-      const bits = [p.grpc && p.grpc + " gRPC", p.http && p.http + " HTTP", p.graphql && p.graphql + " GraphQL", p.handlers && p.handlers + " handlers", p.db && p.db + " DB"].filter(Boolean) as string[];
+      const bits = [p.grpc && p.grpc + " gRPC", p.http && p.http + " HTTP", p.graphql && p.graphql + " GraphQL", p.trpc && p.trpc + " tRPC", p.mcp && p.mcp + " MCP", p.handlers && p.handlers + " handlers", p.db && p.db + " DB"].filter(Boolean) as string[];
       props(section(body, "Details"), [
         ["Kind", kindWord(card.kind)],
         ["Layer", layerWord(card.layer)],
@@ -1984,7 +1986,7 @@ function boot(): void {
       const pills: [string, string][] = [confPillOf(n.confidence)];
       if (lm !== "show") pills.push(["", "layer " + MODE_WORD[lm]]);
       if (isDiff) pills.push(["diff-" + (n.diffStatus || "unchanged"), DIFF_WORD[n.diffStatus || "unchanged"] + (n.blastRadius ? " (blast radius)" : "")]);
-      const acts = drawerHead({ eyebrow: kindWord(n.kind) + " \u00b7 " + layerWord(nodeLayer(nid)), kind: n.kind, title: displayName(n), onClose, pills });
+      const acts = drawerHead({ eyebrow: nodeWord(nid, n.kind) + " \u00b7 " + layerWord(nodeLayer(nid)), kind: n.kind, title: displayName(n), onClose, pills });
       const f = h("button", { type: "button", "aria-keyshortcuts": "F" }, acts, "Focus here");
       keyHint(f, "F");
       f.addEventListener("click", () => focusNode(nid));
@@ -2009,7 +2011,7 @@ function boot(): void {
       const rows: [string, string, string?][] = [
         ["Name", n.label !== displayName(n) ? n.label : "", "mono"],
         ["Service", n.service],
-        ["Kind", kindWord(n.kind)],
+        ["Kind", nodeWord(nid, n.kind)],
         ["Layer", layerWord(nodeLayer(nid))],
         ["Group", n.groupKey || ""],
         ["Diff", isDiff ? DIFF_WORD[n.diffStatus || "unchanged"] + (n.blastRadius ? " (blast radius)" : "") : "", "diffv diff-" + (n.diffStatus || "unchanged")],

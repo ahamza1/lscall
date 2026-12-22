@@ -25,7 +25,7 @@
 #   `client.New(key, nil)` also matches (it is still a Stripe dependency).
 pack: go
 version: "1.0.0"
-description: Go database/sql, pgx, sqlx, go-redis, aws-sdk-go-v2 (S3, SQS, SNS, DynamoDB, Lambda, Bedrock, Secrets Manager, EventBridge, Kinesis, Firehose), stripe-go, LLM SDKs, MongoDB, RabbitMQ, GCP Pub/Sub, Azure SDKs.
+description: Go database/sql, pgx, sqlx, go-redis, aws-sdk-go-v2 (S3, SQS, SNS, DynamoDB, Lambda, Bedrock, Secrets Manager, EventBridge, Kinesis, Firehose), stripe-go, LLM SDKs, MongoDB, RabbitMQ, GCP Pub/Sub, Azure SDKs, stored procedures, Elasticsearch, Twilio, SendGrid.
 languages: [go]
 rules:
   # ================================================================== database/sql
@@ -1031,3 +1031,209 @@ rules:
     target:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
+
+  # ================================================================== stored procedures
+  # `EXEC p` / `CALL p(...)` in the SQL text. go-mssqldb also runs a bare procedure name (`db.Exec("usp_Close", args)`);
+  # that text cannot be told apart from a malformed statement, so it is skipped.
+  - id: sql-proc
+    description: "db|tx.Exec|Query|QueryRow|Prepare(\"EXEC p @id\") (database/sql, sqlx, gorm) -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [database/sql, github.com/jmoiron/sqlx, github.com/jackc/pgx, gorm.io/gorm, github.com/jinzhu/gorm]
+      callPattern:
+        - "Exec|Query|QueryRow|Queryx|QueryRowx|Prepare|Preparex|MustExec|NamedExec"
+        - "**.Raw|Exec"
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?|[Cc][Aa][Ll][Ll])\\s" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: sql-proc-context
+    description: "db|tx.ExecContext|QueryContext(ctx, \"CALL p(...)\"), pgx Exec|Query(ctx, sql), sqlx Get|Select(&dest, sql) -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [database/sql, github.com/jmoiron/sqlx, github.com/jackc/pgx, gorm.io/gorm, github.com/jinzhu/gorm]
+      callPattern: "ExecContext|QueryContext|QueryRowContext|QueryxContext|QueryRowxContext|PrepareContext|PreparexContext|MustExecContext|NamedExecContext|Exec|Query|QueryRow|Get|Select"
+      argLiteral: { index: 1, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?|[Cc][Aa][Ll][Ll])\\s" }
+    capture:
+      proc: "arg1|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  # ================================================================== Elasticsearch (go-elasticsearch)
+  # Functional API: the index is the first argument or `es.Search.WithIndex("x")`, which languages/go.ts exposes as the
+  # named argument `index`. Typed client: a `.Index("x")` call in the chain or the first argument.
+  - id: elastic-read
+    description: "es.Search|Count(es.Search.WithIndex(\"i\"), ...) -> reads db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/elastic/go-elasticsearch
+      constructor: [NewClient, NewDefaultClient, Client, API]
+      callPattern: "Search|Count|Msearch|Mget|Scroll"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-read-positional
+    description: "es.Get(\"i\", ...) and the typed es.Get(\"i\"), id.Do(ctx) -> reads db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/elastic/go-elasticsearch
+      constructor: [NewClient, NewDefaultClient, Client, API, NewTypedClient, TypedClient]
+      callPattern: "Get|Exists|GetSource"
+    capture:
+      index: "arg0|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      label: "Elastic {index}"
+
+  - id: elastic-typed-read
+    description: "typed es.Search().Index(\"i\")...Do(ctx) -> reads db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: github.com/elastic/go-elasticsearch
+      constructor: [NewTypedClient, TypedClient]
+      callPattern: "Search|Count|Msearch|Mget.**"
+      outermost: true
+    capture:
+      index: "arg0@Index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-bulk
+    description: "es.Bulk(body, es.Bulk.WithIndex(\"i\")) -> writes db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/elastic/go-elasticsearch
+      constructor: [NewClient, NewDefaultClient, Client, API]
+      callPattern: "Bulk"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-write-positional
+    description: "es.Index(\"i\", ...) and the typed es.Index(\"i\").Request(doc).Do(ctx) -> writes db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/elastic/go-elasticsearch
+      constructor: [NewClient, NewDefaultClient, Client, API, NewTypedClient, TypedClient]
+      callPattern: "Index|Create|Update|Delete"
+    capture:
+      index: "arg0|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      label: "Elastic {index}"
+
+  - id: elastic-typed-write
+    description: "typed es.Bulk().Index(\"i\")...Do(ctx) -> writes db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/elastic/go-elasticsearch
+      constructor: [NewTypedClient, TypedClient]
+      callPattern: "Bulk.**"
+      outermost: true
+    capture:
+      index: "arg0@Index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-write-by-query
+    description: "es.DeleteByQuery([]string{\"i\"}, body) and the typed es.DeleteByQuery(\"i\") -> writes db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: github.com/elastic/go-elasticsearch
+      constructor: [NewClient, NewDefaultClient, Client, API, NewTypedClient, TypedClient]
+      callPattern: "UpdateByQuery|DeleteByQuery"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elastic-bulk-indexer
+    description: "esutil.NewBulkIndexer(esutil.BulkIndexerConfig{Index: \"i\"}) -> writes db:elastic:<i>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: [github.com/elastic/go-elasticsearch/esutil, github.com/elastic/go-elasticsearch/v7/esutil, github.com/elastic/go-elasticsearch/v8/esutil, github.com/elastic/go-elasticsearch/v9/esutil]
+      callPattern: "NewBulkIndexer"
+    capture:
+      index: "arg0.Index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  # ================================================================== SaaS clients
+  - id: twilio-api
+    description: "twilio-go client.Api.CreateMessage(params), client.VerifyV2.CreateVerification(...) -> saas:twilio"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/twilio/twilio-go
+      constructor: [NewRestClient, NewRestClientWithParams, RestClient]
+      callPattern: "*.*"
+      notCallPattern: "Client.*"
+    target:
+      idTemplate: "saas:twilio"
+      label: "Twilio API"
+
+  - id: sendgrid-mail
+    description: "sendgrid.NewSendClient(key).Send|SendWithContext(...), sendgrid.API|MakeRequest(request) -> saas:sendgrid"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: github.com/sendgrid/sendgrid-go
+      callPattern:
+        - "**.Send|SendWithContext"
+        - "API|MakeRequest|MakeRequestWithContext|MakeRequestRetry|MakeRequestAsync"
+    target:
+      idTemplate: "saas:sendgrid"
+      label: "SendGrid Mail"

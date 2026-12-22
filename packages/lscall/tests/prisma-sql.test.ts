@@ -25,6 +25,21 @@ CREATE UNLOGGED TABLE [dbo].[Events] (id int);
 `;
 
 describe("prisma-sql extractor", () => {
+  it("typeorm: the schema is part of the table id; a computed name or schema is unresolved", async () => {
+    const { ctx } = makeCtx({
+      "a.ts": `import { Entity } from "typeorm";
+@Entity({ name: "ord", schema: "sales" }) class A {}
+@Entity("inv", { schema: "sales" }) class B {}
+@Entity({ name: "cust", schema: "dbo" }) class C {}
+@Entity({ name: "x", schema: process.env.S }) class D {}
+@Entity({ name: tbl() }) class E {}
+`,
+    });
+    const r = await prismaSqlExtractor.extract(ctx);
+    expect(r.nodes.map((n) => n.id)).toEqual(["db:sql:cust", "db:sql:sales.inv", "db:sql:sales.ord"]);
+    expect(r.unresolved.map((u) => u.line)).toEqual([5, 6]);
+  });
+
   it("extracts prisma models, SQL tables, drizzle and typeorm entities", async () => {
     const { ctx } = makeCtx({
       "api/package.json": '{"name":"@acme/api"}',

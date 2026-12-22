@@ -15,16 +15,21 @@
 #
 # Canonical ids (same as the TS / Go packs): db:sql:<table> (lower-cased), db:redis, queue:redis:<channel>,
 # db:mongo:<collection> (lower-cased), cloud:s3:<bucket>, queue:sqs:<queue>, queue:sns:<topic>,
-# db:dynamodb:<table>, cloud:lambda:<fn>, queue:kinesis:<stream>, queue:firehose:<stream>, saas:openai.
+# db:dynamodb:<table>, cloud:lambda:<fn>, queue:kinesis:<stream>, queue:firehose:<stream>, saas:openai,
+# db:sql:proc:<procedure>, db:elastic:<name>, cloud:secretsmanager:<id>,
+# saas:bedrock|stripe. EventBridge, Kafka and RabbitMQ come from the extractor.
+#
+# Constructors `Read` / `Write` (on: new) are synthetic creations of src/extractors/languages/rust-sdk.ts.
+# In argLiteral patterns \u0000 stands for an unresolved part, so `^\s*\u0000` is SQL that is not known.
 #
 # Known gaps:
 # - sqlx read vs write is decided by the leading verb of a literal statement (argLiteral); `query_as!`
 #   / `query_as_unchecked!` put the SQL in arg1 (separate rules).
-# - diesel's typed DSL (`users::table.filter(..)`) is not modelled.
+# - a pooled connection has the driver's type for tiberius (bb8, deadpool) and redis (bb8, deadpool, r2d2) only.
 # - async-openai with `AzureConfig` is reported as saas:openai (the config type is not visible to rules).
 pack: rust
 version: "1.0.0"
-description: Rust sqlx, redis-rs, mongodb, aws-sdk-rust (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose), async-openai.
+description: Rust sqlx, redis-rs, mongodb, aws-sdk-rust (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager, Bedrock), tiberius, odbc-api, diesel, sea-orm, elasticsearch, async-openai, async-stripe.
 languages: [rs]
 rules:
   # ================================================================== sqlx
@@ -368,3 +373,498 @@ rules:
     target:
       idTemplate: "saas:openai"
       label: "OpenAI API"
+
+  # ================================================================== sqlx: procedures, raw_sql, QueryBuilder
+
+  - id: sqlx-proc
+    description: "sqlx::query(\"CALL p($1)\") / query!(\"EXEC p\") -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: sqlx
+      callPattern: "query|query_as|query_scalar|query_unchecked|query_with|raw_sql"
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: sqlx-builder-read
+    description: "sqlx::raw_sql(sql) / QueryBuilder::new(sql) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: sqlx
+      callPattern: ["raw_sql", "QueryBuilder.new", "query_builder.QueryBuilder.new"]
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sqlx-builder-write
+    description: "sqlx::raw_sql(sql) / QueryBuilder::new(sql) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: sqlx
+      callPattern: ["raw_sql", "QueryBuilder.new", "query_builder.QueryBuilder.new"]
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== diesel, sea-orm (tables found by rust-sdk.ts)
+
+  - id: diesel-read
+    description: "diesel query on a table -> reads_from db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      on: new
+      importPrefix: diesel
+      constructor: Read
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: diesel-write
+    description: "diesel query on a table -> writes_to db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      on: new
+      importPrefix: diesel
+      constructor: Write
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sea-orm-read
+    description: "sea-orm query on a table -> reads_from db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      on: new
+      importPrefix: sea_orm
+      constructor: Read
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: sea-orm-write
+    description: "sea-orm query on a table -> writes_to db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      on: new
+      importPrefix: sea_orm
+      constructor: Write
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: diesel-sql-read
+    description: "diesel::sql_query(sql) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: diesel
+      callPattern: "sql_query"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: diesel-sql-write
+    description: "diesel::sql_query(sql) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: diesel
+      callPattern: "sql_query"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: diesel-sql-proc
+    description: "diesel::sql_query(sql) with CALL p(..) / EXEC p / {call p(?)} -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: diesel
+      callPattern: "sql_query"
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: diesel-sql-unknown
+    description: "diesel::sql_query(sql) with SQL that is not known statically"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: diesel
+      callPattern: "sql_query"
+      argLiteral: { index: 0, pattern: "^\\s*\\u0000" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  # ================================================================== tiberius (SQL Server), odbc-api
+
+  - id: tiberius-client-read
+    description: "tiberius client.query|simple_query|execute(sql, ..) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      constructor: Client
+      callPattern: "query|simple_query|execute"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tiberius-client-write
+    description: "tiberius client.query|simple_query|execute(sql, ..) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      constructor: Client
+      callPattern: "query|simple_query|execute"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tiberius-client-proc
+    description: "tiberius client.query|simple_query|execute(sql, ..) with CALL p(..) / EXEC p / {call p(?)} -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      constructor: Client
+      callPattern: "query|simple_query|execute"
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: tiberius-client-unknown
+    description: "tiberius client.query|simple_query|execute(sql, ..) with SQL that is not known statically"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      constructor: Client
+      callPattern: "query|simple_query|execute"
+      argLiteral: { index: 0, pattern: "^\\s*\\u0000" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tiberius-query-read
+    description: "tiberius::Query::new(sql) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      callPattern: "Query.new"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tiberius-query-write
+    description: "tiberius::Query::new(sql) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      callPattern: "Query.new"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tiberius-query-proc
+    description: "tiberius::Query::new(sql) with CALL p(..) / EXEC p / {call p(?)} -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      callPattern: "Query.new"
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: tiberius-query-unknown
+    description: "tiberius::Query::new(sql) with SQL that is not known statically"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      callPattern: "Query.new"
+      argLiteral: { index: 0, pattern: "^\\s*\\u0000" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tiberius-bulk-insert
+    description: "tiberius client.bulk_insert(\"t\") -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: tiberius
+      constructor: Client
+      callPattern: "bulk_insert|bulk_insert_columns|bulk_insert_with_options"
+    capture:
+      table: "arg0|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: odbc-api-read
+    description: "odbc-api conn.execute|prepare(sql, ..) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: odbc_api
+      constructor: [Environment, Connection]
+      callPattern: "execute|prepare|into_cursor|into_prepared|execute_polling"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: odbc-api-write
+    description: "odbc-api conn.execute|prepare(sql, ..) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: odbc_api
+      constructor: [Environment, Connection]
+      callPattern: "execute|prepare|into_cursor|into_prepared|execute_polling"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: odbc-api-proc
+    description: "odbc-api conn.execute|prepare(sql, ..) with CALL p(..) / EXEC p / {call p(?)} -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: odbc_api
+      constructor: [Environment, Connection]
+      callPattern: "execute|prepare|into_cursor|into_prepared|execute_polling"
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: odbc-api-unknown
+    description: "odbc-api conn.execute|prepare(sql, ..) with SQL that is not known statically"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: odbc_api
+      constructor: [Environment, Connection]
+      callPattern: "execute|prepare|into_cursor|into_prepared|execute_polling"
+      argLiteral: { index: 0, pattern: "^\\s*\\u0000" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+
+  - id: elasticsearch-read
+    description: "elasticsearch client call with <X>Parts::Index(..) -> reads_from db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      on: new
+      importPrefix: elasticsearch
+      constructor: Read
+    capture:
+      index: "arg0|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: elasticsearch-write
+    description: "elasticsearch client call with <X>Parts::Index(..) -> writes_to db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      on: new
+      importPrefix: elasticsearch
+      constructor: Write
+    capture:
+      index: "arg0|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: aws-secretsmanager
+    description: "aws_sdk_secretsmanager client.get_secret_value().secret_id(\"s\")..send() -> cloud:secretsmanager:<id>"
+    layer: telemetry
+    nodeKind: cloud_resource
+    edgeKind: uses
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_secretsmanager
+      constructor: Client
+      callPattern: "get_secret_value|describe_secret|put_secret_value|update_secret|rotate_secret.**"
+      outermost: true
+    capture:
+      secret: "arg0@secret_id"
+    target:
+      idTemplate: "cloud:secretsmanager:{secret}"
+      fallbackIdTemplate: "cloud:secretsmanager"
+      label: "Secret {secret}"
+
+  - id: aws-bedrock-runtime
+    description: "aws_sdk_bedrockruntime client.converse|invoke_model()..send() -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: aws_sdk_bedrockruntime
+      constructor: Client
+      callPattern: "invoke_model|invoke_model_with_response_stream|converse|converse_stream|apply_guardrail.**"
+      outermost: true
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  # ================================================================== SaaS
+
+  - id: stripe-resource
+    description: "async-stripe (before 1.0) Customer::create(&client, params) -> saas:stripe"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: stripe
+      callPattern: "*.create|retrieve|update|delete|list|search|capture|confirm|cancel|pay|finalize|void|upcoming"
+      notConstructor: Client
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe API"
+
+  - id: stripe-request
+    description: "async-stripe 1.x CreateCustomer::new()..send(&client) -> saas:stripe"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["stripe_*"]
+      callPattern: "**.send|send_blocking|stream|get_all"
+    target:
+      idTemplate: "saas:stripe"
+      label: "Stripe API"

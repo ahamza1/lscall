@@ -178,8 +178,16 @@ export interface ProducerFact extends SemanticBase {
 }
 export type ConsumerFact = ProducerFact;
 
-/** gRPC server implementation: `service` is the fully-qualified `pkg.Service`, `method` the rpc name. */
+/**
+ * RPC served by this file. gRPC (default): `service` is the fully-qualified `pkg.Service`, `method` the rpc name.
+ * `protocol: "mcp"`: `service` is the MCP server name, `method` the tool name -> `mcp:<service>/<method>`; a tool
+ * name that cannot be resolved is `"<dynamic>"` with confidence dynamic and a `reason`.
+ */
 export interface RpcServerFact {
+  protocol?: "grpc" | "mcp";
+  /** Default exact. */
+  confidence?: Confidence;
+  reason?: string;
   service: string;
   method: string;
   loc: SourceLocation;
@@ -188,6 +196,11 @@ export interface RpcServerFact {
 
 /** gRPC client call; null service/method => dynamic sink `grpc:<dynamic>`. */
 export interface RpcCallFact extends SemanticBase {
+  /**
+   * `"mcp"`: an MCP client calling the tool `method` (null = not resolvable, with a `reason`). `service` is null: the
+   * call does not name its server, so ts-mcp links it against the tools of every language, not factsToGraph.
+   */
+  protocol?: "grpc" | "mcp";
   service: string | null;
   method: string | null;
 }

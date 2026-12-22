@@ -10,6 +10,10 @@ import { LAYERS, type Layer } from "../core/types.js";
 import { loadRulePacks, readRc } from "../rules/loader.js";
 import { buildConfigResolver } from "../resolvers/config.js";
 import { classifyGrpcBoilerplate, reconcileProtoOwnership } from "../extractors/languages/reconcile.js";
+import { BUNDLE_SKIPPED, skippedBundles } from "../extractors/ts-shared.js";
+import { getTsFacts, tsMatchFiles } from "../extractors/ts-facts.js";
+import { enabledLanguages, peekLanguageFacts } from "../extractors/languages/registry.js";
+import { unsupportedSdks, unsupportedWarning } from "../scan/unsupported.js";
 import { refineWithLsp } from "../refiners/lsp.js";
 
 // Single source of truth is package.json (same relative path from src/cli and dist/cli).
@@ -72,20 +76,44 @@ export async function runScan(paths: string[], out: string, cwd = process.cwd(),
   let results: ExtractResult[] = [];
   const active = extractorsFor(langs);
   for (const ex of active) results.push(await ex.extract(ctx));
+  const tsEnabled = enabledLanguages(ctx).has("ts");
+  if (tsEnabled) results.push({ nodes: [], edges: [], filesScanned: 0, unresolved: skippedBundles(ctx) });
   results = reconcileProtoOwnership(ctx, active.map((e) => e.name), results);
   results = classifyGrpcBoilerplate(results);
   const warnings: string[] = [];
-  for (const [lang, m] of [...(ctx.missingGrammars ?? [])].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const w = `warning: ${m.files} ${lang} file(s) skipped; ${m.message}`;
+  const warn = (w: string) => {
     warnings.push(w);
     (opts.warn ?? console.warn)(w);
+  };
+  /** The first few names, so that a warning stays one line. */
+  const some = (names: string[]) => names.slice(0, 5).join(", ") + (names.length > 5 ? ", ..." : "");
+  for (const [lang, m] of [...(ctx.missingGrammars ?? [])].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    warn(`warning: ${m.files} ${lang} file(s) skipped; ${m.message}`);
+  }
+  // An extractor that throws loses the whole file: say so instead of leaving a gap only `unresolved` shows.
+  const failed = [...new Set(results.flatMap((r) => r.unresolved).flatMap((u) => (/^\w+(?: extractor failed: |: parse failed$)/.test(u.reason) ? [`${u.file} (${u.reason})`] : [])))].sort();
+  if (failed.length) {
+    warn(`warning: ${failed.length} file(s) not analysed, their calls are missing: ${some(failed)}`);
+  }
+  const matchFiles = [...(tsEnabled ? tsMatchFiles(getTsFacts(ctx)) : []), ...(peekLanguageFacts(ctx) ?? [])];
+  for (const u of unsupportedSdks(matchFiles, packs)) {
+    warn(unsupportedWarning(u));
+  }
+  const skipped = tsEnabled ? skippedBundles(ctx) : [];
+  const bundles = skipped.filter((b) => b.reason === BUNDLE_SKIPPED);
+  if (bundles.length) warn(`warning: ${bundles.length} minified bundle(s) skipped: ${some(bundles.map((b) => b.file))}`);
+  const deep = skipped.filter((b) => b.reason !== BUNDLE_SKIPPED);
+  if (deep.length) warn(`warning: ${deep.length} expression(s) nested too deeply to analyse: ${some(deep.map((b) => `${b.file}:${b.line}`))}`);
+  for (const ext of tsEnabled ? [".svelte", ".vue"] : []) {
+    const n = ctx.files.filter((f) => f.endsWith(ext)).length;
+    if (!n) continue;
+    warn(`warning: ${n} ${ext} file(s) skipped; calls made in ${ext} components are not detected`);
   }
   if (opts.lsp) {
     const enabled = langs ?? ["ts", "py", "go", "java", "cs"];
     const r = await refineWithLsp({ roots: ctx.roots, results, languages: enabled, serviceOf: ctx.serviceOf });
     results = r.results;
-    warnings.push(...r.warnings);
-    for (const w of r.warnings) (opts.warn ?? console.warn)(w);
+    for (const w of r.warnings) warn(w);
   }
   // Commit info of the scanned repo (its first root), not of the directory lscall happens to run in.
   const scanRoot = ctx.roots[0];

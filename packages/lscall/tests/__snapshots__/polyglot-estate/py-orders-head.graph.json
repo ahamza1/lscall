@@ -178,6 +178,24 @@
       "source": "service:py-orders",
       "target": "db:sql:orders"
     },
+    "service:py-orders|reads_from|db:sql:orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|reads_from|db:sql:orders",
+      "kind": "reads_from",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 40,
+          "file": "app/main.py",
+          "line": 38,
+          "repo": "py-orders"
+        }
+      ],
+      "rule": "python/sqlalchemy-orm-read",
+      "source": "service:py-orders",
+      "target": "db:sql:orders"
+    },
     "service:py-orders|writes_to|cloud:s3:order-receipts": {
       "confidence": "exact",
       "count": 1,
@@ -195,6 +213,24 @@
       "rule": "python/boto3-s3-write",
       "source": "service:py-orders",
       "target": "cloud:s3:order-receipts"
+    },
+    "service:py-orders|writes_to|db:sql:orders": {
+      "confidence": "exact",
+      "count": 1,
+      "id": "service:py-orders|writes_to|db:sql:orders",
+      "kind": "writes_to",
+      "layer": "data",
+      "locations": [
+        {
+          "column": 21,
+          "file": "app/main.py",
+          "line": 25,
+          "repo": "py-orders"
+        }
+      ],
+      "rule": "python/sqlalchemy-orm-write",
+      "source": "service:py-orders",
+      "target": "db:sql:orders"
     }
   },
   "incomingById": {
@@ -202,7 +238,9 @@
       "service:py-orders|writes_to|cloud:s3:order-receipts"
     ],
     "db:sql:orders": [
-      "service:py-orders|queries|db:sql:orders"
+      "service:py-orders|queries|db:sql:orders",
+      "service:py-orders|reads_from|db:sql:orders",
+      "service:py-orders|writes_to|db:sql:orders"
     ],
     "http:ANY:<dynamic>": [
       "service:py-orders|http_call|http:ANY:<dynamic>"
@@ -230,7 +268,7 @@
     ]
   },
   "meta": {
-    "contentDigest": "c6a745b153437ee6f73065a4e7efe926a7e66abf2159a6380c20b64efd6143f3",
+    "contentDigest": "b76d9eb33a121a3cdda4800a648694d66f10810e5d719914e28ff88dc01e73cf",
     "coverage": {
       "filesScanned": 6,
       "unresolvedCount": 1
@@ -270,6 +308,18 @@
       "layer": "data",
       "locations": [
         {
+          "column": 21,
+          "file": "app/main.py",
+          "line": 25,
+          "repo": "py-orders"
+        },
+        {
+          "column": 40,
+          "file": "app/main.py",
+          "line": 38,
+          "repo": "py-orders"
+        },
+        {
           "column": 5,
           "file": "app/models.py",
           "line": 10,
@@ -277,7 +327,7 @@
         }
       ],
       "meta": {
-        "rule": "python/sqlalchemy-model"
+        "rule": "python/sqlalchemy-orm-write"
       },
       "service": "sql"
     },
@@ -423,6 +473,12 @@
           "repo": "py-orders"
         },
         {
+          "column": 21,
+          "file": "app/main.py",
+          "line": 25,
+          "repo": "py-orders"
+        },
+        {
           "column": 5,
           "file": "app/main.py",
           "line": 28,
@@ -438,6 +494,12 @@
           "column": 1,
           "file": "app/main.py",
           "line": 35,
+          "repo": "py-orders"
+        },
+        {
+          "column": 40,
+          "file": "app/main.py",
+          "line": 38,
           "repo": "py-orders"
         },
         {
@@ -500,7 +562,9 @@
       "service:py-orders|publishes|kafka:orders.created",
       "service:py-orders|publishes|queue:celery:send_receipt",
       "service:py-orders|queries|db:sql:orders",
-      "service:py-orders|writes_to|cloud:s3:order-receipts"
+      "service:py-orders|reads_from|db:sql:orders",
+      "service:py-orders|writes_to|cloud:s3:order-receipts",
+      "service:py-orders|writes_to|db:sql:orders"
     ]
   }
 }

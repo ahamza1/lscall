@@ -1,7 +1,7 @@
 import { edgeId, kafkaId, queueId } from "../core/canonical.js";
 import type { CallEdge, CallNode, Confidence } from "../core/types.js";
 import type { ExtractContext, ExtractResult, Extractor, Unresolved } from "./types.js";
-import { Node, SyntaxKind, evidenceOf, locOf, propertyOf, resolveString, serviceNode, tsFiles, type Resolved } from "./ts-shared.js";
+import { Node, SyntaxKind, evidenceOf, locOf, propertyOf, resolveString, serviceNode, tsFiles, type Resolved, nodesOfKind, specifierOf } from "./ts-shared.js";
 import type { ClassDeclaration, SourceFile } from "ts-morph";
 
 /**
@@ -53,7 +53,7 @@ interface Target {
 
 function importsFrom(sf: SourceFile, pkgs: Set<string> | string): boolean {
   const set = typeof pkgs === "string" ? new Set([pkgs]) : pkgs;
-  return sf.getImportDeclarations().some((d) => set.has(d.getModuleSpecifierValue()));
+  return sf.getImportDeclarations().some((d) => set.has(specifierOf(d)));
 }
 
 function unwrap(n: Node): Node {
@@ -189,7 +189,7 @@ export const tsNestExtractor: Extractor = {
       const ms = importsFrom(sf, MS_PKG) || /createMicroservice|connectMicroservice/.test(sf.getFullText());
       const bull = importsFrom(sf, BULL_PKGS);
       if (!ms && !bull) continue;
-      for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      for (const call of nodesOfKind(sf, SyntaxKind.CallExpression)) {
         const callee = call.getExpression();
         if (!Node.isPropertyAccessExpression(callee)) continue;
         const name = callee.getName();
@@ -283,7 +283,7 @@ export const tsNestExtractor: Extractor = {
         return { cfg: pick[0].cfg, extra: own.length ? [] : [`ClientsModule registration for ${token.text} found in another service`] };
       };
 
-      for (const cls of sf.getDescendantsOfKind(SyntaxKind.ClassDeclaration) as ClassDeclaration[]) {
+      for (const cls of nodesOfKind(sf, SyntaxKind.ClassDeclaration) as ClassDeclaration[]) {
         // ---- bull consumers
         if (bull) {
           const proc = cls.getDecorator("Processor");
@@ -378,7 +378,7 @@ export const tsNestExtractor: Extractor = {
 
       // ---- local `const client = ClientProxyFactory.create({...}); client.send(...)`
       if (ms) {
-        for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+        for (const call of nodesOfKind(sf, SyntaxKind.CallExpression)) {
           const callee = call.getExpression();
           if (!Node.isPropertyAccessExpression(callee) || (callee.getName() !== "send" && callee.getName() !== "emit")) continue;
           const recv = unwrap(callee.getExpression());
