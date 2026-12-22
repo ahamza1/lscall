@@ -1,16 +1,20 @@
 {
   "name": "lscall",
-  "interface": { "displayName": "lscall" },
+  "interface": {
+    "displayName": "lscall"
+  },
   "plugins": [
     {
       "name": "lscall",
       "source": {
-        "source": "url",
-        "url": "https://github.com/ahamza1/lscall.git",
-        "ref": "main"
+        "source": "local",
+        "path": "./"
       },
-      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
-      "category": "Coding"
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
     }
   ]
 }

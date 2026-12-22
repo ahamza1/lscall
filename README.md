@@ -1,8 +1,13 @@
-# lscall
+<p align="center">
+  <img src="assets/logo.svg" alt="lscall" width="340" />
+</p>
 
-[![npm version](https://img.shields.io/npm/v/lscall.svg)](https://www.npmjs.com/package/lscall)
-[![npm downloads](https://img.shields.io/npm/dm/lscall.svg)](https://www.npmjs.com/package/lscall)
-[![license](https://img.shields.io/npm/l/lscall.svg)](LICENSE)
+<p align="center">
+  <a href="https://www.npmjs.com/package/lscall"><img src="https://img.shields.io/npm/v/lscall.svg?style=flat" alt="npm version" /></a>&nbsp;
+  <a href="https://www.npmjs.com/package/lscall"><img src="https://img.shields.io/npm/dm/lscall.svg?style=flat" alt="npm downloads" /></a>&nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/npm/l/lscall.svg?style=flat" alt="license" /></a>&nbsp;
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-view-2563eb.svg?style=flat" alt="changelog" /></a>
+</p>
 
 Deterministic static analysis of cross-boundary calls, with a single-file HTML mindmap viewer.
 
@@ -95,6 +100,21 @@ npx -y -p lscall -p @lscall/grammar-kotlin lscall scan .
 ```
 
 Packs are discovered automatically; no configuration is required. If a scan finds files whose pack is missing, it skips them, counts them as unresolved and prints a warning with the install command. Files are never skipped silently. To add a new language, see the extractor contract in [`packages/lscall/src/extractors/languages/index.ts`](packages/lscall/src/extractors/languages/index.ts).
+
+## Agent plugins
+
+lscall ships a skill that teaches coding agents to scan, query and merge call graphs (single repo, monorepo or several repos).
+
+```sh
+# Claude Code
+/plugin marketplace add ahamza1/lscall
+/plugin install lscall@lscall
+
+# Codex: add the marketplace, then install lscall from the Plugins Directory in the Codex app
+codex plugin marketplace add ahamza1/lscall
+```
+
+The skill lives in `skills/lscall/SKILL.md`.
 
 ## Output
 

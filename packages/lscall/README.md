@@ -1,8 +1,13 @@
-# lscall
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ahamza1/lscall/main/assets/logo.svg" alt="lscall" width="340" />
+</p>
 
-[![npm version](https://img.shields.io/npm/v/lscall.svg)](https://www.npmjs.com/package/lscall)
-[![npm downloads](https://img.shields.io/npm/dm/lscall.svg)](https://www.npmjs.com/package/lscall)
-[![license](https://img.shields.io/npm/l/lscall.svg)](https://github.com/ahamza1/lscall/blob/main/LICENSE)
+<p align="center">
+  <a href="https://www.npmjs.com/package/lscall"><img src="https://img.shields.io/npm/v/lscall.svg?style=flat" alt="npm version" /></a>&nbsp;
+  <a href="https://www.npmjs.com/package/lscall"><img src="https://img.shields.io/npm/dm/lscall.svg?style=flat" alt="npm downloads" /></a>&nbsp;
+  <a href="https://github.com/ahamza1/lscall/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/lscall.svg?style=flat" alt="license" /></a>&nbsp;
+  <a href="https://github.com/ahamza1/lscall/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-view-2563eb.svg?style=flat" alt="changelog" /></a>
+</p>
 
 Deterministic static analysis of cross-boundary calls, with a single-file HTML mindmap viewer.
 

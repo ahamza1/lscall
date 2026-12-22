@@ -39,4 +39,23 @@ describe("agent plugin manifests", () => {
       expect(text).toContain(cmd);
     }
   });
+  it("codex manifest meets the documented interface limits and its icons exist", () => {
+    const ui = json(".codex-plugin/plugin.json").interface;
+    expect(ui.displayName.length).toBeLessThanOrEqual(30);
+    expect(ui.shortDescription.length).toBeLessThanOrEqual(30);
+    expect(ui.longDescription.length).toBeLessThanOrEqual(4000);
+    expect(ui.defaultPrompt.length).toBeLessThanOrEqual(3);
+    for (const p of ui.defaultPrompt as string[]) expect(p.length).toBeLessThanOrEqual(128);
+    for (const f of [ui.logo, ui.composerIcon] as string[]) {
+      expect(f.startsWith("./")).toBe(true);
+      expect(existsSync(resolve(root, f)), f).toBe(true);
+    }
+  });
+
+  it("codex marketplace entry uses a local source inside the repo", () => {
+    const e = json(".agents/plugins/marketplace.json").plugins[0];
+    expect(e.source).toEqual({ source: "local", path: "./" });
+    expect(e.policy.installation).toBe("AVAILABLE");
+    expect(e.category).toBeTruthy();
+  });
 });
