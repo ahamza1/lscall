@@ -123,8 +123,3 @@ export function calleeName(call: SyntaxNode): string | undefined {
   if (fn.type === "scoped_identifier") return fn.childForFieldName("name")?.text;
   return undefined;
 }
-
-export function enclosingFn(n: SyntaxNode): SyntaxNode | undefined {
-  for (let p = n.parent; p; p = p.parent) if (p.type === "function_item") return p;
-  return undefined;
-}

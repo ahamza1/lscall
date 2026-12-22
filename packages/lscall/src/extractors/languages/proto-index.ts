@@ -52,8 +52,3 @@ export function lookupProtoService(ctx: ExtractContext, short: string): ProtoLoo
     ...(fqns.length > 1 ? { reason: `service ${short} is defined in several proto packages (${fqns.join(", ")})` } : {}),
   };
 }
-
-/** True when some proto in the scan defines this short service name. */
-export function hasProtoService(ctx: ExtractContext, short: string): boolean {
-  return (index(ctx).get(short)?.size ?? 0) > 0;
-}

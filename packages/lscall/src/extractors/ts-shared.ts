@@ -181,15 +181,6 @@ export function serviceNode(service: string, loc: SourceLocation): CallNode {
 
 // ---------------------------------------------------------------- env files
 
-/**
- * Nearest config value for `name` as seen from `fromFile` (Phase 1 API; now backed by the M3
- * config/IaC resolver, see src/resolvers/config.ts for precedence).
- */
-export function lookupEnv(ctx: ExtractContext, fromFile: string, name: string): { value: string; file: string } | undefined {
-  const hit = getConfig(ctx).lookup(name, fromFile);
-  return hit ? { value: hit.value, file: hit.file } : undefined;
-}
-
 /** Sorted unique evidence of a Resolved, or undefined when there is none (for CallEdge.resolvedFrom). */
 export function evidenceOf(...rs: (Resolved | undefined)[]): string[] | undefined {
   const all = [...new Set(rs.flatMap((r) => r?.evidence ?? []))].sort();
