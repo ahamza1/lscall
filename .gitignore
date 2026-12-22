@@ -23,6 +23,10 @@ npm-debug.log*
 .env.*
 !.env.example
 
+# build output that Gradle, Maven and IDEs create inside the test fixtures
+.gradle/
+packages/lscall/fixtures/**/target/
+
 # editor / OS
 .DS_Store
 .vscode/

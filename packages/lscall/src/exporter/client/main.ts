@@ -12,7 +12,6 @@ import type {
   CallEdge,
   CallGraph,
   CallNode,
-  Confidence,
   Layer,
   MindMapEvent,
   MindMapState,
@@ -44,21 +43,6 @@ const KINDS: NodeKind[] = [
   "graphql_op",
   "rpc",
 ];
-const CONFS: Confidence[] = ["exact", "inferred", "dynamic"];
-const GLYPH: Record<string, string> = {
-  client: "C",
-  route: "R",
-  handler: "H",
-  service: "S",
-  queue: "Q",
-  datastore: "D",
-  external_api: "X",
-  table: "T",
-  cloud_resource: "K",
-  telemetry: "M",
-  graphql_op: "G",
-  rpc: "P",
-};
 type LayerMode = "show" | "dim" | "hide";
 const NEXT_MODE: Record<LayerMode, LayerMode> = { show: "dim", dim: "hide", hide: "show" };
 const MODE_WORD: Record<LayerMode, string> = { show: "shown", dim: "dimmed", hide: "hidden" };

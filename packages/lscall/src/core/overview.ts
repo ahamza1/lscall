@@ -368,11 +368,6 @@ function shortKind(k: EdgeKind): string {
   }
 }
 
-/** Layer of an aggregated edge (for dimming), from its endpoint cards. */
-export function overviewEdgeLayer(a: OverviewNode, b: OverviewNode): Layer {
-  return edgeLayer(a.layer, b.layer);
-}
-
 /**
  * Ordered call strip for a path focus or an edge selection: BFS-ordered hop list with 1-based numbers.
  * Returns edges in walk order from `from` along the highlighted edge set (cycle-safe).

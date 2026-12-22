@@ -1,8 +1,0 @@
-spring:
-  application:
-    name: java-notify
-orders:
-  url: http://py-orders:8000
-billing:
-  grpc:
-    target: go-billing:9090

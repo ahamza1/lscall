@@ -27,14 +27,6 @@ export function kafkaId(topic: string): string {
   return `kafka:${topic.trim()}`;
 }
 
-export function serviceId(name: string): string {
-  return `service:${name}`;
-}
-
-export function externalApiId(host: string): string {
-  return `external:${host.toLowerCase()}`;
-}
-
 export function edgeId(source: string, kind: string, target: string): string {
   return `${source}|${kind}|${target}`;
 }
