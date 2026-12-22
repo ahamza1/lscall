@@ -159,7 +159,7 @@
       "go"
     ],
     "schemaVersion": 2,
-    "toolVersion": "0.1.0"
+    "toolVersion": "0.2.0"
   },
   "nodesById": {
     "db:sql:payments": {

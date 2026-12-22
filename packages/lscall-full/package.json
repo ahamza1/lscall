@@ -1,6 +1,6 @@
 {
   "name": "lscall-full",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "lscall with every optional language grammar pack",
   "keywords": [
     "lscall",
@@ -30,7 +30,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "lscall": "^0.1.0",
+    "lscall": "^0.2.0",
     "@lscall/grammar-kotlin": "^0.1.0",
     "@lscall/grammar-csharp": "^0.1.0",
     "@lscall/grammar-ruby": "^0.1.0"

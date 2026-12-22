@@ -2,7 +2,7 @@
   "schema": "lscall.endpoints/1",
   "graph": {
     "contentDigest": "1b7f53d2b30abee4b1cc0b68a9cf781d46f54f26a59afdd48f06d92843832b96",
-    "toolVersion": "0.1.0",
+    "toolVersion": "0.2.0",
     "schemaVersion": 2
   },
   "filters": {

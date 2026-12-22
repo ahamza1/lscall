@@ -1,6 +1,6 @@
 {
   "name": "lscall",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Map cross-service calls (HTTP, gRPC, GraphQL, queues, databases, SaaS and cloud clients) with the lscall CLI: who calls what, what breaks if a service fails, what a change affects.",
   "author": {
     "name": "ahamza1",

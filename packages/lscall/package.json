@@ -1,6 +1,6 @@
 {
   "name": "lscall",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Deterministic static analysis of cross-boundary calls with a single-file HTML mindmap viewer",
   "keywords": [
     "lscall",
