@@ -54,7 +54,11 @@ describe("renderHtmlReport static properties", () => {
   it("has no external resources", () => {
     const dom = new JSDOM(html);
     const d = dom.window.document;
-    expect(d.querySelectorAll("link").length).toBe(0);
+    // The only <link> allowed is the inline data: favicon, which loads nothing.
+    for (const l of Array.from(d.querySelectorAll("link"))) {
+      expect(l.getAttribute("rel")).toBe("icon");
+      expect(l.getAttribute("href") ?? "").toMatch(/^data:image\/svg\+xml,/);
+    }
     for (const s of Array.from(d.querySelectorAll("script"))) expect(s.hasAttribute("src")).toBe(false);
     for (const el of Array.from(d.querySelectorAll("[src],[href]"))) {
       expect(el.getAttribute("src") ?? "").not.toMatch(/^(https?:)?\/\//i);
