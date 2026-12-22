@@ -35,8 +35,10 @@ header.top button{white-space:nowrap}
 .grp{display:flex;gap:2px;align-items:center}
 label.lbl,span.lbl{color:var(--muted);font-size:12px;margin-right:4px}
 header.top .brand{display:flex;align-items:center;gap:8px;flex:none}
-header.top .logo{width:20px;height:20px;border-radius:6px;background:var(--accent);position:relative;flex:none}
-header.top .logo::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--panel)}
+header.top .logo{width:24px;height:23px;flex:none;display:block}
+header.top .logo .ln{fill:none;stroke:var(--accent);stroke-width:7.5;stroke-linecap:round;stroke-linejoin:round}
+header.top .logo .nd{fill:var(--accent)}
+header.top .logo .rt{fill:var(--panel);stroke:var(--ink);stroke-width:6}
 header.top h1{font-size:14px;font-weight:600;margin:0;letter-spacing:-.005em;white-space:nowrap;cursor:default}
 button.ghost,button.crumb,button.more,.step,.conn .to,.locrow button.copy,#zoombox>button,#zoommenu button,.seg button{border-color:transparent;background:transparent;box-shadow:none}
 button.ghost{color:var(--ink2)}
@@ -303,13 +305,14 @@ export function renderShell(p: ShellParts): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(p.title)}</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='128'%20height='128'%20viewBox='0%200%20128%20128'%20role='img'%20aria-labelledby='title%20desc'%3E%3Crect%20width='128'%20height='128'%20rx='28'%20fill='%23121214'/%3E%3Cg%20transform='translate%287%208%29'%3E%3Cg%20fill='none'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M28%2056%20H48%20Q56%2056%2056%2048%20V38%20Q56%2028%2066%2028%20H80'%20stroke='%236ea0ff'%20stroke-width='7.5'/%3E%3Cpath%20d='M48%2056%20Q56%2056%2056%2064%20V74%20Q56%2084%2066%2084%20H80'%20stroke='%236ea0ff'%20stroke-width='7.5'/%3E%3Ccircle%20cx='28'%20cy='56'%20r='9'%20fill='%23121214'%20stroke='%23ececee'%20stroke-width='6'/%3E%3Crect%20x='77'%20y='19'%20width='18'%20height='18'%20rx='5.5'%20fill='%236ea0ff'/%3E%3Crect%20x='77'%20y='75'%20width='18'%20height='18'%20rx='5.5'%20fill='%236ea0ff'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <style>${CSS}</style>
 <script>try{var t=localStorage.getItem('lscall-theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 </head>
 <body>
 <div id="app"${p.diffBannerHtml !== undefined ? ' class="has-diff"' : ""}>
 <header class="top">
-<div class="tb-left"><div class="brand"><span class="logo" aria-hidden="true"></span><h1>lscall</h1></div>
+<div class="tb-left"><div class="brand"><svg class="logo" viewBox="14 15 84 82" aria-hidden="true"><path class="ln" d="M28 56 H48 Q56 56 56 48 V38 Q56 28 66 28 H80"/><path class="ln" d="M48 56 Q56 56 56 64 V74 Q56 84 66 84 H80"/><circle class="rt" cx="28" cy="56" r="9"/><rect class="nd" x="77" y="19" width="18" height="18" rx="5.5"/><rect class="nd" x="77" y="75" width="18" height="18" rx="5.5"/></svg><h1>lscall</h1></div>
 <div id="toolbar" class="grp" role="toolbar" aria-label="History"><button id="btn-undo" class="ibtn" type="button" aria-label="Undo" title="Undo (Backspace or Z)"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5 2.5 5.5l3 3"/><path d="M2.5 5.5h7a4 4 0 0 1 0 8h-2"/></svg></button><button id="btn-redo" class="ibtn" type="button" aria-label="Redo" title="Redo (Shift+Backspace or Shift+Z)"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 2.5 3 3-3 3"/><path d="M13.5 5.5h-7a4 4 0 0 0 0 8h2"/></svg></button></div></div>
 <div id="searchbox" role="search"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg><input id="inp-search" type="search" placeholder="Search the graph" aria-label="Search the diagram (/)" autocomplete="off"><span id="search-count" aria-live="polite"></span><kbd aria-hidden="true">/</kbd></div>
 <div class="tb-right">${p.diffBannerHtml !== undefined ? '<button id="btn-diff-focus" type="button" aria-pressed="false" title="Diff Focus: show only changed elements and their blast radius (D)">Diff Focus</button>' : ""}<div class="grp seg" role="group" aria-label="View"><button id="btn-mode-mindmap" type="button" aria-pressed="true" title="Project in the centre, its apps and dependencies as branches (O cycles views)">Mindmap</button><button id="btn-mode-flow" type="button" aria-pressed="false" title="Who calls whom: services as cards, calls as edges. Pick a service to see its callers and callees (O cycles views)">Flow</button><button id="btn-mode-graph" type="button" aria-pressed="false" title="Node-level endpoints and requests">Endpoints</button></div><button id="btn-theme" class="ibtn" type="button" aria-label="Switch to dark mode" title="Toggle dark / light mode"></button></div>

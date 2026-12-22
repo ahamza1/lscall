@@ -2,6 +2,15 @@
   "name": "@lscall/grammar-csharp",
   "version": "0.1.0",
   "description": "C# tree-sitter grammar (WebAssembly) for lscall",
+  "keywords": [
+    "lscall",
+    "tree-sitter",
+    "grammar",
+    "wasm",
+    "webassembly",
+    "csharp",
+    "dotnet"
+  ],
   "homepage": "https://github.com/ahamza1/lscall#readme",
   "bugs": {
     "url": "https://github.com/ahamza1/lscall/issues"

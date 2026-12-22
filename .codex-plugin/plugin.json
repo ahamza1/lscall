@@ -1,0 +1,36 @@
+{
+  "name": "lscall",
+  "version": "0.1.0",
+  "description": "Map cross-service calls (HTTP, gRPC, GraphQL, queues, databases, SaaS and cloud clients) with the lscall CLI: who calls what, what breaks if a service fails, what a change affects.",
+  "author": {
+    "name": "ahamza1",
+    "url": "https://github.com/ahamza1"
+  },
+  "homepage": "https://github.com/ahamza1/lscall",
+  "repository": "https://github.com/ahamza1/lscall",
+  "license": "MIT",
+  "keywords": [
+    "call-graph",
+    "static-analysis",
+    "microservices",
+    "dependencies",
+    "architecture"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "lscall",
+    "shortDescription": "Cross-service call graphs",
+    "longDescription": "Statically analyzes a codebase into a deterministic call graph of HTTP, gRPC, GraphQL, queue, database, SaaS and cloud calls, then answers who calls what and what breaks if a service fails.",
+    "developerName": "ahamza1",
+    "category": "Developer Tools",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/icon.svg",
+    "capabilities": [],
+    "websiteURL": "https://github.com/ahamza1/lscall",
+    "defaultPrompt": [
+      "Scan this repo and show which services call the orders service.",
+      "What breaks if the payments service goes down?",
+      "List endpoints that are called but not served by any scanned service."
+    ]
+  }
+}

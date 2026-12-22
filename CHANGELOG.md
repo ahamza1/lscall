@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Agent skill `skills/lscall/SKILL.md`, which teaches coding agents to answer cross-service questions with the CLI. It covers:
+  - choosing a topology: `scan .` for a single repo or monorepo, and per-repo `scan` followed by `merge` for several repos, with `--graph` on every query after a merge;
+  - a question-to-command table for `focus` and `endpoints` (`--impact`, `--orphans`, `--unowned`, `--kind`, `--called-by`, `--min-confidence`, `--limit`, `--evidence`, `--hide-layers`);
+  - comparing a pull request with `diff` using a `git worktree`;
+  - reading results: confidence tiers, caller/callee direction, impact, truncation and exit codes;
+  - handling missing grammar packs, custom rules and `--env` files;
+  - how to cite `file:line` evidence in an answer, with a worked example.
+- Claude Code plugin manifest and marketplace entry (`.claude-plugin/`).
+- Codex plugin manifest and marketplace entry (`.codex-plugin/`, `.agents/plugins/marketplace.json`).
+- `tests/plugin-manifests.test.ts` checks that plugin versions match the `lscall` package, that skill frontmatter matches its folder, that manifest paths exist, that the skill documents every command.
+- "Agent plugins" install section in the README.
+
+### Changed
+
+- Added npm `keywords` to `lscall`, `lscall-full` and the Kotlin, C# and Ruby grammar packs.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

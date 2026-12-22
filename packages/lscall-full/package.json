@@ -2,6 +2,21 @@
   "name": "lscall-full",
   "version": "0.1.0",
   "description": "lscall with every optional language grammar pack",
+  "keywords": [
+    "lscall",
+    "call-graph",
+    "static-analysis",
+    "microservices",
+    "service-dependencies",
+    "dependency-graph",
+    "architecture",
+    "cli",
+    "tree-sitter",
+    "kotlin",
+    "csharp",
+    "ruby",
+    "grammar-pack"
+  ],
   "homepage": "https://github.com/ahamza1/lscall#readme",
   "bugs": {
     "url": "https://github.com/ahamza1/lscall/issues"
