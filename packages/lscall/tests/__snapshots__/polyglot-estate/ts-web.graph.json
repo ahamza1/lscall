@@ -53,7 +53,7 @@
     },
     "generatedAt": "1970-01-01T00:00:00.000Z",
     "schemaVersion": 2,
-    "toolVersion": "0.1.0"
+    "toolVersion": "0.2.0"
   },
   "nodesById": {
     "http:GET:/orders/{id}": {

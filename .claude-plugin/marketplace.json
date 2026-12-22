@@ -6,7 +6,7 @@
     {
       "name": "lscall",
       "description": "Map cross-service calls (HTTP, gRPC, GraphQL, queues, databases, SaaS and cloud clients) with the lscall CLI.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "source": "./",
       "skills": ["./skills/lscall"],
       "author": { "name": "ahamza1" },

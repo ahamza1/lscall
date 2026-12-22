@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - Agent skill `skills/lscall/SKILL.md`, which teaches coding agents to answer cross-service questions with the CLI. It covers:
@@ -32,7 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Added npm `keywords` to `lscall`, `lscall-full` and the Kotlin, C# and Ruby grammar packs.
+- Added npm `keywords` to `lscall` and `lscall-full`.
 - **Upgrading:** re-scan the base before running `diff` or `merge` against a graph written by 0.1.0. Many route and table ids are now more complete, so an old graph shows them as removed and added.
 - Route ids include the prefix of the router they are mounted on, including across files. When the prefix cannot be resolved the route is `inferred` with a reason; it used to be `exact` without the prefix.
 - SQL names are canonical: `[dbo].[orders]`, `"dbo"."orders"` and `dbo.orders` are all `db:sql:orders`. Schemas other than `dbo` are kept.
@@ -72,4 +74,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Service names default to the root folder name (nearest folder with a manifest or marker file). Set `"serviceNaming": "manifest"` in `.lscallrc.json` to use manifest names.
 - Grammars are vendored from a pinned `tree-sitter-wasms@0.1.13`, verified by sha256, instead of depending on the full package.
 
+[0.2.0]: https://github.com/ahamza1/lscall/releases/tag/v0.2.0
 [0.1.0]: https://github.com/ahamza1/lscall/releases/tag/v0.1.0
