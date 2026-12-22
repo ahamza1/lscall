@@ -428,3 +428,17 @@ rules:
     target:
       idTemplate: "cloud:vertexai"
       label: "Vertex AI"
+
+  - id: langchain-vertexai
+    description: "LangChain new ChatVertexAI(...) -> cloud:vertexai (the provider, never the wrapper)"
+    layer: cloud
+    nodeKind: cloud_resource
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["@langchain/google-vertexai", "@langchain/google-vertexai-web", "@langchain/community"]
+      constructor: [ChatVertexAI, VertexAI, VertexAIEmbeddings, ChatGoogleVertexAI, GoogleVertexAI, GoogleVertexAIEmbeddings]
+    target:
+      idTemplate: "cloud:vertexai"
+      label: "Vertex AI"

@@ -7,7 +7,7 @@
  */
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { layerOfId } from "../core/canonical.js";
+import { layerOfId, rpcProtocol } from "../core/canonical.js";
 import {
   GROUP_ORDER,
   defaultFocusId,
@@ -310,6 +310,8 @@ function portsText(p: OverviewNode["ports"]): string {
   if (p.http) parts.push(`http ${p.http}`);
   if (p.grpc) parts.push(`grpc ${p.grpc}`);
   if (p.graphql) parts.push(`graphql ${p.graphql}`);
+  if (p.trpc) parts.push(`trpc ${p.trpc}`);
+  if (p.mcp) parts.push(`mcp ${p.mcp}`);
   if (p.handlers) parts.push(`handlers ${p.handlers}`);
   if (p.db) parts.push(`db ${p.db}`);
   return parts.join(", ");
@@ -378,9 +380,9 @@ function focusText(r: FocusReport, federated: boolean): string {
 
 // ------------------------------------------------------------------ endpoints
 
-export type EndpointType = "http" | "grpc" | "graphql" | "topic";
-const TYPE_ORDER: EndpointType[] = ["http", "grpc", "graphql", "topic"];
-const TYPE_OF_KIND: Partial<Record<NodeKind, EndpointType>> = { route: "http", rpc: "grpc", graphql_op: "graphql", queue: "topic" };
+export type EndpointType = "http" | "grpc" | "graphql" | "trpc" | "mcp" | "topic";
+const TYPE_ORDER: EndpointType[] = ["http", "grpc", "graphql", "trpc", "mcp", "topic"];
+const TYPE_OF_KIND: Partial<Record<NodeKind, EndpointType>> = { route: "http", graphql_op: "graphql", queue: "topic" };
 
 export interface EndpointsOptions {
   /** Only operations owned by this service (topics: ones it publishes to or consumes). */
@@ -420,7 +422,8 @@ export interface EndpointsReport {
   filters: { service?: string; kind?: string; calledBy?: string; orphans: boolean; unowned: boolean; minConfidence?: Confidence; hiddenLayers: Layer[] };
   /** Rows matching the filters before `limit` was applied. */
   total: number;
-  counts: Record<EndpointType, number>;
+  /** `trpc` and `mcp` are present only when there are any. */
+  counts: Record<"http" | "grpc" | "graphql" | "topic", number> & Partial<Record<EndpointType, number>>;
   rows: EndpointRow[];
   truncated: number;
 }
@@ -452,7 +455,7 @@ export function runEndpoints(graph: CallGraph, opts: EndpointsOptions): { report
   const rows: EndpointRow[] = [];
   for (const id of Object.keys(graph.nodesById).sort(cmp)) {
     const n: CallNode = graph.nodesById[id];
-    const type = TYPE_OF_KIND[n.kind];
+    const type = n.kind === "rpc" ? rpcProtocol(id) : TYPE_OF_KIND[n.kind];
     if (!type || (kind && type !== kind)) continue;
     const layer = n.layer ?? layerOfId(id);
     if (hidden.has(layer)) continue;
@@ -502,8 +505,8 @@ export function runEndpoints(graph: CallGraph, opts: EndpointsOptions): { report
     return true;
   });
   matched.sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) || cmp(a.id, b.id));
-  const counts: Record<EndpointType, number> = { http: 0, grpc: 0, graphql: 0, topic: 0 };
-  for (const r of matched) counts[r.type]++;
+  const counts: EndpointsReport["counts"] = { http: 0, grpc: 0, graphql: 0, topic: 0 };
+  for (const r of matched) counts[r.type] = (counts[r.type] ?? 0) + 1;
   const shown = matched.slice(0, limit);
   const filters: EndpointsReport["filters"] = { orphans: !!opts.orphans, unowned: !!opts.unowned, hiddenLayers };
   if (opts.service) filters.service = opts.service;

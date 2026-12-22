@@ -213,9 +213,9 @@ describe("python: Celery", () => {
       "queue:celery:cleanup|consumes|service:svc",
       "queue:celery:notify|consumes|service:svc",
       "service:svc|publishes|queue:celery:billing.charge",
+      "service:svc|publishes|queue:celery:build", // reports.build is not in the scan: default name assumed
       "service:svc|publishes|queue:celery:cleanup",
       "service:svc|publishes|queue:celery:notify",
-      "service:svc|publishes|queue:celery:reports.build",
     ]);
     const cross = g.edgesById["service:svc|publishes|queue:celery:cleanup"];
     expect(cross.confidence).toBe("inferred");
@@ -353,7 +353,9 @@ describe("python: polyglot-estate/py-orders fixture", () => {
       "service:py-orders|publishes|kafka:orders.created",
       "service:py-orders|publishes|queue:celery:send_receipt",
       "service:py-orders|queries|db:sql:orders",
+      "service:py-orders|reads_from|db:sql:orders",
       "service:py-orders|writes_to|cloud:s3:order-receipts",
+      "service:py-orders|writes_to|db:sql:orders",
     ]);
     for (const id of [
       "http:POST:/orders",

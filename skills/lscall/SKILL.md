@@ -105,7 +105,7 @@ Exact, case-sensitive; the stitcher joins on them. Use them as `focus` targets.
 | `grpc:<pkg.Service>/<Method>` | gRPC method |
 | `graphql:<Type>.<field>` | GraphQL operation |
 | `kafka:<topic>`, `queue:<system>:<name>` | Topic or queue |
-| `db:<system>:<name>` | Table or collection |
+| `db:<system>:<name>`, `db:sql:proc:<name>` | Table or collection, stored procedure |
 | `saas:<vendor>`, `cloud:<service>[:<name>]` | Third-party and cloud services |
 | `telemetry:<vendor>` | Telemetry (hidden by default) |
 
@@ -121,7 +121,7 @@ Exact, case-sensitive; the stitcher joins on them. Use them as `focus` targets.
 ## Failure modes
 
 - **Missing grammar pack.** Kotlin, C# and Ruby need `@lscall/grammar-kotlin`, `@lscall/grammar-csharp`, `@lscall/grammar-ruby` (or `lscall-full`). The scan warns and counts those files as unresolved. Tell the user which languages were skipped and give the install command from the warning. Do not call results for those languages complete. Python, Go, Java, Rust and TypeScript/JavaScript work out of the box.
-- **Framework not recognised.** Add a rule pack: `lscall scan . --rules ./rules` (also read from `.lscallrc.json`), check it with `lscall rules validate <paths...>`, list built-ins with `lscall rules list`.
+- **Framework not recognised.** The scan warns when a known SDK has no rule, and when it skips minified bundles, `.vue` or `.svelte` files; report those as gaps. Add a rule pack: `lscall scan . --rules ./rules` (also read from `.lscallrc.json`), check it with `lscall rules validate <paths...>`, list built-ins with `lscall rules list`.
 - **Config values unresolved.** Pass extra env files with `--env a.env b.env` (highest precedence). Kubernetes and Terraform values are `exact`; `.env` and compose are `inferred`.
 - **Exit codes.** Target not found or ambiguous: 2 (the message lists candidate ids; run `focus` with no argument to see all). Bad option or missing graph: 1 ("Run `lscall scan` first or pass --graph").
 - `--lsp` refines unresolved edges with installed language servers; it is opt-in and falls back with a warning. `--exclude-layers telemetry` drops a layer at scan time.

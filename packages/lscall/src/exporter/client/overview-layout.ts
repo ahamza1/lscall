@@ -35,6 +35,8 @@ export function cardChips(n: OverviewNode): [string, string][] {
   if (n.ports.grpc) out.push(["gRPC " + n.ports.grpc, "gRPC"]);
   if (n.ports.http) out.push(["HTTP " + n.ports.http, "HTTP"]);
   if (n.ports.graphql) out.push(["GraphQL " + n.ports.graphql, "GraphQL"]);
+  if (n.ports.trpc) out.push(["tRPC " + n.ports.trpc, "tRPC"]);
+  if (n.ports.mcp) out.push(["MCP " + n.ports.mcp, "MCP"]);
   if (n.ports.handlers) out.push(["handlers " + n.ports.handlers, "handlers"]);
   if (n.ports.db) out.push(["DB " + n.ports.db, "DB"]);
   if (n.selfCalls) out.push(["\u21bb " + n.selfCalls, "self"]);

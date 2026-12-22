@@ -3,7 +3,7 @@ import type { SourceFile } from "ts-morph";
 import { edgeId, httpId } from "../core/canonical.js";
 import type { CallEdge, CallNode } from "../core/types.js";
 import type { ExtractContext, ExtractResult, Extractor, Unresolved } from "./types.js";
-import { Node, SyntaxKind, locOf, serviceNode, tsFiles } from "./ts-shared.js";
+import { Node, SyntaxKind, locOf, serviceNode, tsFiles, nodesOfKind } from "./ts-shared.js";
 
 /**
  * Next.js file-system routes, emitted exactly like Express routes in ts-http: a `route` node owned by the
@@ -79,14 +79,14 @@ function pagesMethods(sf: SourceFile): string[] {
   const found = new Set<string>();
   const isMethodRef = (n: Node) => Node.isPropertyAccessExpression(n) && n.getName() === "method";
   const lit = (n: Node) => (Node.isStringLiteral(n) || Node.isNoSubstitutionTemplateLiteral(n) ? n.getLiteralText().toUpperCase() : undefined);
-  for (const b of sf.getDescendantsOfKind(SyntaxKind.BinaryExpression)) {
+  for (const b of nodesOfKind(sf, SyntaxKind.BinaryExpression)) {
     const k = b.getOperatorToken().getKind();
     if (k !== SyntaxKind.EqualsEqualsEqualsToken && k !== SyntaxKind.EqualsEqualsToken && k !== SyntaxKind.ExclamationEqualsEqualsToken && k !== SyntaxKind.ExclamationEqualsToken) continue;
     const [l, r] = [b.getLeft(), b.getRight()];
     const v = isMethodRef(l) ? lit(r) : isMethodRef(r) ? lit(l) : undefined;
     if (v && APP_METHODS.has(v)) found.add(v);
   }
-  for (const sw of sf.getDescendantsOfKind(SyntaxKind.SwitchStatement)) {
+  for (const sw of nodesOfKind(sf, SyntaxKind.SwitchStatement)) {
     if (!isMethodRef(sw.getExpression())) continue;
     for (const c of sw.getCaseBlock().getClauses()) {
       if (!Node.isCaseClause(c)) continue;
@@ -95,7 +95,7 @@ function pagesMethods(sf: SourceFile): string[] {
     }
   }
   // ["GET", "POST"].includes(req.method)
-  for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+  for (const call of nodesOfKind(sf, SyntaxKind.CallExpression)) {
     const callee = call.getExpression();
     const arg = call.getArguments()[0];
     if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== "includes" || !arg || !isMethodRef(arg)) continue;

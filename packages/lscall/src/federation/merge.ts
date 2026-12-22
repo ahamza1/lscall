@@ -174,9 +174,9 @@ function mergeEdgeContribs(id: string, cs: Contribution<CallEdge>[]): CallEdge {
   return out;
 }
 
-const OWNED_PREFIXES = ["grpc:", "graphql:", "kafka:"];
+const OWNED_PREFIXES = ["grpc:", "graphql:", "kafka:", "trpc:", "mcp:"];
 
-/** Owner services claimed per repo for grpc:/graphql:/kafka: ids (route-style edges + `defines` edges). */
+/** Owner services claimed per repo for OWNED_PREFIXES ids (route-style edges + `defines` edges). */
 function ownerConflicts(perInput: { repo: string; graph: CallGraph }[], conflicts: FederationConflict[]) {
   const claims = new Map<string, Set<string>>(); // id -> "repo=service:x"
   const claim = (id: string, repo: string, owner: string) => {

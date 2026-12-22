@@ -1,6 +1,8 @@
+import { dirname, join, sep } from "node:path";
 import { LineCounter, isMap, isScalar, isSeq, parseDocument, type YAMLMap } from "yaml";
 import { edgeId, httpId } from "../core/canonical.js";
 import type { CallEdge, CallNode } from "../core/types.js";
+import { serviceNode } from "./ts-shared.js";
 import type { ExtractContext, ExtractResult, Extractor, Unresolved } from "./types.js";
 
 const METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
@@ -47,9 +49,43 @@ function serversPrefix(servers: unknown): string | undefined {
   return pathPrefix(serverUrl(servers.items[0]));
 }
 
+const BUILD_FILES = ["pom.xml", "build.gradle", "build.gradle.kts"];
+/** openapi-generator server generators for the JVM (client generators such as `java` or `kotlin` do not count). */
+const SERVER_GENERATOR = /\b(?:spring|kotlin-spring|jaxrs-[a-z-]+|kotlin-server|java-helidon-server|java-micronaut-server|java-vertx-web)\b/;
+
+/** Whether the build generates from `spec`: some `inputSpec` ends with its path, or none names a file literally. */
+function isInputSpec(buildText: string, spec: string): boolean {
+  const literal = [...buildText.matchAll(/<inputSpec>\s*([^<]+?)\s*<|inputSpec(?:\.set\(|\s*=)?[^"'\n]*["']([^"']+)/g)]
+    // `${project.basedir}/src/api.yaml`, `$rootDir/src/api.yaml`, `./src/api.yaml` -> `src/api.yaml`
+    .map((m) => (m[1] ?? m[2]).replace(/^.*(?:\$\{[^}]*\}|\$\w+)/, "").replace(/^(?:\.*\/)+/, ""))
+    .filter((p) => /\.(?:ya?ml|json)$/i.test(p));
+  const posix = spec.split(sep).join("/");
+  return !literal.length || literal.some((p) => posix.endsWith(`/${p}`));
+}
+
+/**
+ * Contract-first JVM services: the spec sits in the module that serves it and the build generates the server
+ * interface, so no route annotation exists in the sources. Returns that module's build file when it configures a
+ * server generator (Quarkus `quarkus-openapi-generator-server`, or openapi-generator with a server generatorName).
+ */
+function serverModule(ctx: ExtractContext, files: ReadonlySet<string>, spec: string): string | undefined {
+  for (let dir = dirname(spec); ; dir = dirname(dir)) {
+    const build = BUILD_FILES.map((b) => join(dir, b)).find((f) => files.has(f));
+    if (build) {
+      const text = ctx.readText(build).replace(/<!--[\s\S]*?-->/g, "");
+      if (/quarkus-openapi-generator-server\b/.test(text)) return build;
+      const names = [...text.matchAll(/<generatorName>\s*([^<\s]+)|generatorName(?:\.set\(|\s*=)?\s*["']([^"']+)/g)].map((m) => m[1] ?? m[2]);
+      // a module generating both sides (or several specs) does not say which one this spec is
+      return names.length && names.every((n) => SERVER_GENERATOR.test(n)) && isInputSpec(text, spec) ? build : undefined;
+    }
+    if (ctx.roots.includes(dir) || dirname(dir) === dir) return undefined;
+  }
+}
+
 /**
  * OpenAPI 3.x / Swagger 2.0 extractor. Emits one exact `route` node per path+method, located at the method key.
- * Service precedence: operation/path/root `x-lscall-service` > slug(info.title) > ctx.serviceOf(file).
+ * Service precedence: operation/path/root `x-lscall-service` > the module that generates its SERVER from the spec
+ * (see serverModule) > slug(info.title) > ctx.serviceOf(file).
  *
  * Base paths: route ids carry the server path prefix, so a spec with `servers: [{url: https://h/api/v1}]`
  * and path `/users` defines `http:GET:/api/v1/users` (what clients actually call). OpenAPI 3 uses the FIRST
@@ -68,6 +104,7 @@ export const openapiExtractor: Extractor = {
     const edges: CallEdge[] = [];
     const unresolved: Unresolved[] = [];
     let filesScanned = 0;
+    const files = new Set(ctx.files);
 
     for (const file of ctx.files) {
       const base = file.slice(file.lastIndexOf("/") + 1);
@@ -94,7 +131,9 @@ export const openapiExtractor: Extractor = {
       if (!v3 && !v2) continue;
       const info = root.get("info");
       const title = isMap(info) ? str(info, "title") : undefined;
-      const rootService = str(root, "x-lscall-service") ?? (title ? slug(title) : undefined) ?? ctx.serviceOf(file);
+      const build = serverModule(ctx, files, file);
+      const served = build ? ctx.serviceOf(build) : undefined;
+      const rootService = str(root, "x-lscall-service") ?? served ?? (title ? slug(title) : undefined) ?? ctx.serviceOf(file);
       const rootPrefix = v3 ? (serversPrefix(root.get("servers")) ?? "") : pathPrefix(str(root, "basePath"));
       const locOf = (n: { range?: [number, number, number] | null }) => {
         const { line, col } = lc.linePos(n.range?.[0] ?? 0);
@@ -124,6 +163,20 @@ export const openapiExtractor: Extractor = {
               locations: [locOf(m.key)],
               meta: { method: method.toUpperCase() },
             });
+            if (build && service === served) {
+              const loc = locOf(m.key);
+              const target = `service:${service}`;
+              nodes.push(serviceNode(service, loc));
+              edges.push({
+                id: edgeId(id, "http_call", target),
+                source: id,
+                target,
+                kind: "http_call",
+                confidence: "inferred",
+                locations: [loc],
+                ambiguityReason: `server code is generated from this spec (${ctx.relPath(build)})`,
+              });
+            }
           }
         }
       }

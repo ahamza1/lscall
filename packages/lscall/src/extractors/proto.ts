@@ -1,7 +1,7 @@
 import { edgeId, grpcId } from "../core/canonical.js";
 import type { CallEdge, CallNode, SourceLocation } from "../core/types.js";
 import type { ExtractContext, ExtractResult, Extractor, Unresolved } from "./types.js";
-import { Node, SyntaxKind, locOf, serviceNode, tsFiles } from "./ts-shared.js";
+import { Node, SyntaxKind, locOf, serviceNode, tsFiles, nodesOfKind, specifierOf } from "./ts-shared.js";
 import { finalize, sortUnresolved } from "./prisma-sql.js";
 
 /**
@@ -194,12 +194,12 @@ export const protoExtractor: Extractor = {
       };
       for (const sf of tsFiles(ctx)) {
         const usesGrpc =
-          sf.getImportDeclarations().some((d) => /^(@grpc\/grpc-js|grpc)$/.test(d.getModuleSpecifierValue())) ||
+          sf.getImportDeclarations().some((d) => /^(@grpc\/grpc-js|grpc)$/.test(specifierOf(d))) ||
           /require\(\s*["'](@grpc\/grpc-js|grpc)["']\s*\)/.test(sf.getFullText());
         if (!usesGrpc) continue;
         // servers: `server.addService(<expr>.S.service, { impl })` -> the rpcs implemented in impl
         // (every rpc of S when impl is not an object literal)
-        for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+        for (const call of nodesOfKind(sf, SyntaxKind.CallExpression)) {
           const callee = call.getExpression();
           if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== "addService") continue;
           const [svcArg, implArg] = call.getArguments();
@@ -223,7 +223,7 @@ export const protoExtractor: Extractor = {
           }
         }
         const clients = new Map<string, ProtoService>();
-        for (const ne of sf.getDescendantsOfKind(SyntaxKind.NewExpression)) {
+        for (const ne of nodesOfKind(sf, SyntaxKind.NewExpression)) {
           const decl = ne.getParentIfKind(SyntaxKind.VariableDeclaration);
           if (!decl || !Node.isIdentifier(decl.getNameNode())) continue;
           const svc = lookup(ne.getExpression().getText().replace(/\s+/g, ""));
@@ -233,7 +233,7 @@ export const protoExtractor: Extractor = {
         filesScanned++;
         const service = ctx.serviceOf(sf.getFilePath());
         const source = `service:${service}`;
-        for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+        for (const call of nodesOfKind(sf, SyntaxKind.CallExpression)) {
           const callee = call.getExpression();
           if (!Node.isPropertyAccessExpression(callee)) continue;
           const recv = callee.getExpression();

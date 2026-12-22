@@ -1,7 +1,8 @@
 # Built-in rule pack: Data layer (ORMs, SQL drivers, document/KV stores, search, DynamoDB).
 #
 # Canonical ids (src/core/canonical.ts) — db names are lower-cased, so every name capture ends in `|lower`:
-#   db:sql:<table>        relational tables (pg, mysql2, typeorm; drizzle/SQL-migration definitions come from prisma-sql.ts)
+#   db:sql:<table>        relational tables (pg, mysql2, typeorm, tedious, ibm_db, ...; Drizzle tables and queries come from prisma-sql.ts)
+#   db:sql:proc:<name>    stored procedures: EXEC / CALL / {CALL} text, mssql request.execute, tedious callProcedure
 #   db:prisma:<model>     Prisma models (prisma.orderItem -> db:prisma:orderitem, matches `model OrderItem`)
 #   db:mongo:<collection> MongoDB driver collections and Mongoose models
 #   db:redis              Redis is a single keyspace node (keys are not modelled)
@@ -10,9 +11,6 @@
 #   db:dynamodb:<table>   DynamoDB
 #
 # Known grammar gaps (documented, not worked around):
-# - Drizzle query builder: db.insert(users) / db.update(users) / db.select().from(users) pass a table
-#   *object* (`const users = pgTable("users", ...)`), which resolveString cannot turn into a literal.
-#   Table definitions are covered by the prisma-sql extractor, not by this pack.
 # - TypeORM getRepository(User) with an entity class is not a literal -> only the string form fires
 #   (argLiteral guard), and the id is the lower-cased entity name, not the @Entity("table") name.
 # - MongoDB: inline chains `db.collection("users").find()` are split into reads_from / writes_to via the
@@ -20,7 +18,7 @@
 #   (`const users = db.collection("users"); users.find()`) keeps the coarse `queries` edge (the derived
 #   binding does not carry the collection name).
 # - Knex: `knex("users")...` chains are split read/write; `knex.select().from("users")` is read via
-#   `arg0@from`; transaction callbacks (`trx("users")`) are unbound parameters and not matched.
+#   `arg0@from`.
 # - Sequelize model classes: table = `tableName` option (static prop, `@Table({...})`, `User.init(_, {...})`)
 #   else the lower-cased class name (Sequelize's runtime pluralisation is NOT applied).
 # - Mongoose: `mongoose.model("User", schema)` is covered; `import { model } from "mongoose"; model(...)`
@@ -30,7 +28,7 @@
 # - DynamoDB batch/transact commands (RequestItems / TransactItems keyed by table) are not covered.
 pack: data
 version: "1.0.0"
-description: Prisma, Drizzle, TypeORM, pg, mysql2, Knex, Sequelize, Kysely, Supabase, SQLite, mssql, Neon, MongoDB, Mongoose, Redis (+ pub/sub, streams), Elasticsearch, DynamoDB.
+description: Prisma, TypeORM, pg, mysql2, Knex, Sequelize, Kysely, Supabase, SQLite, mssql, tedious, ibm_db, Neon, PlanetScale, MongoDB, Mongoose, Redis / Valkey / Upstash (+ pub/sub, streams), Elasticsearch, DynamoDB.
 rules:
   # ================================================================== Prisma
   - id: prisma-read
@@ -66,9 +64,7 @@ rules:
       label: "Prisma {model}"
 
   # ================================================================== Drizzle
-  # Table *definitions* (pgTable/mysqlTable/sqliteTable("name", ...)) and TypeORM @Entity("name") are
-  # emitted as db:sql:<name> nodes by the prisma-sql contract extractor (src/extractors/prisma-sql.ts),
-  # so there is no rule for them here. Query-builder calls are a grammar gap (see header).
+  # Table definitions and query-builder calls pass table objects, not names: src/extractors/prisma-sql.ts.
 
   # ================================================================== TypeORM
   - id: typeorm-repository
@@ -96,6 +92,7 @@ rules:
     match:
       importPrefix: typeorm
       callPattern: "**.query"
+      argLiteral: { index: 0, pattern: &notProc "^(?!\\s*(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s))" }   # EXEC / CALL text: sql-proc-text
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -114,6 +111,7 @@ rules:
     match:
       importPrefix: pg
       callPattern: "**.query"
+      argLiteral: { index: 0, pattern: *notProc }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -129,6 +127,7 @@ rules:
     match:
       importPrefix: mysql2
       callPattern: "**.query|execute"
+      argLiteral: { index: 0, pattern: *notProc }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -217,6 +216,7 @@ rules:
     match:
       importPrefix: knex
       callPattern: "raw"
+      argLiteral: { index: 0, pattern: *notProc }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -251,7 +251,7 @@ rules:
     match:
       importPrefix: [sequelize, sequelize-typescript]
       callPattern: "query"
-      argLiteral: { index: 0 }
+      argLiteral: { index: 0, pattern: *notProc }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -363,7 +363,7 @@ rules:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
 
-  # ================================================================== SQLite / mssql / Neon raw SQL
+  # ================================================================== SQLite / mssql / Neon / PlanetScale / tedious / ibm_db raw SQL, stored procedures
   - id: better-sqlite3-sql
     description: "better-sqlite3 db.prepare|exec(sql), sqlite3/sqlite db.run|get|all|each(sql) -> db:sql:<first table> (SQL text only)"
     layer: data
@@ -388,8 +388,8 @@ rules:
     confidence: exact
     match:
       importPrefix: [mssql, "mssql/*"]
-      callPattern: ["**.query|batch", "query|batch"]
-      argLiteral: { index: 0 }
+      callPattern: "**.query|batch|prepare"
+      argLiteral: { index: 0, pattern: *notProc }
     capture:
       table: "arg0|sqlTable|lower"
     target:
@@ -411,6 +411,122 @@ rules:
     target:
       idTemplate: "db:sql:{table}"
       label: "SQL {table}"
+
+  - id: planetscale-query
+    description: "@planetscale/database connect(..).execute(sql) / client.connection().execute(sql), tx.execute(sql) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "@planetscale/database"
+      callPattern: "**.execute"
+      argLiteral: { index: 0, pattern: *notProc }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tedious-exec-sql
+    description: "tedious connection.execSql|execSqlBatch|prepare(new Request(\"SELECT .. FROM orders\", cb)) -> db:sql:orders"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: tedious
+      constructor: Connection
+      callPattern: "execSql|execSqlBatch|prepare"
+      argNew: { index: 0, name: Request }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: tedious-exec-proc-text
+    description: "tedious new Request(\"EXEC refresh_totals\", cb) -> db:sql:proc:refresh_totals"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: tedious
+      constructor: Request
+      argLiteral: { index: 0, pattern: &isProc "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use|BEGIN|begin)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?|[Bb][Ee][Gg][Ii][Nn])\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: tedious-call-procedure
+    description: "tedious connection.callProcedure(new Request(\"refresh_totals\", cb)) -> db:sql:proc:refresh_totals"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: tedious
+      constructor: Connection
+      callPattern: "callProcedure"
+      argNew: { index: 0, name: Request }
+    capture:
+      proc: "arg0|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: ibm-db-query
+    description: "ibm_db conn.query|querySync|queryStream|prepare|prepareSync(sql) (open, openSync, Pool) -> db:sql:<first table>"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: ibm_db
+      callPattern: "**.query|querySync|queryResult|queryResultSync|queryStream|prepare|prepareSync|executeSync"
+      argLiteral: { index: 0, pattern: *notProc }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: mssql-execute
+    description: "mssql pool.request().execute(\"refresh_totals\") -> db:sql:proc:refresh_totals"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [mssql, "mssql/*"]
+      notConstructor: PreparedStatement
+      callPattern: "**.execute"
+      argLiteral: { index: 0 }
+    capture:
+      proc: "arg0|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: sql-proc-text
+    description: "pool.query(\"EXEC p @id\") / knex.raw(\"CALL p(?)\") / conn.execute(\"{CALL p(?)}\") -> db:sql:proc:p"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: [typeorm, pg, mysql2, knex, sequelize, sequelize-typescript, mssql, "mssql/*", "@neondatabase/serverless", "@planetscale/database", ibm_db]
+      callPattern: "**"
+      argLiteral: { index: 0, pattern: *isProc }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
 
   # ================================================================== MongoDB driver
   # client.db("shop").collection("users")  -> calleePath ["db","collection"]
@@ -515,9 +631,9 @@ rules:
     edgeKind: queries
     confidence: exact
     match:
-      importPrefix: ioredis
+      importPrefix: [ioredis, iovalkey, "@upstash/redis"]
       callPattern: "*"
-      notCallPattern: "publish|spublish|subscribe|ssubscribe|psubscribe|unsubscribe|sunsubscribe|punsubscribe|xadd|xread|xreadgroup"
+      notCallPattern: "publish|spublish|subscribe|ssubscribe|psubscribe|unsubscribe|sunsubscribe|punsubscribe|xadd|xread|xreadgroup|fromEnv"
     target:
       idTemplate: "db:redis"
       label: "Redis"
@@ -545,7 +661,7 @@ rules:
     edgeKind: publishes
     confidence: exact
     match:
-      importPrefix: ioredis
+      importPrefix: [ioredis, iovalkey, "@upstash/redis"]
       callPattern: "publish|spublish|xadd"
     capture:
       channel: "arg0"
@@ -561,7 +677,7 @@ rules:
     confidence: exact
     direction: incoming
     match:
-      importPrefix: ioredis
+      importPrefix: [ioredis, iovalkey, "@upstash/redis"]
       callPattern: "subscribe|psubscribe|ssubscribe"
     capture:
       channel: "arg0"
@@ -577,7 +693,7 @@ rules:
     confidence: exact
     direction: incoming
     match:
-      importPrefix: ioredis
+      importPrefix: [ioredis, iovalkey]
       callPattern: "xread|xreadgroup"
     capture:
       channel: "argAfter:STREAMS"
@@ -644,6 +760,87 @@ rules:
       callPattern: "xReadGroup|XREADGROUP"
     capture:
       channel: "arg2.key"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: upstash-xread
+    description: "@upstash/redis redis.xread(stream, id) -> queue:redis:<stream> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "@upstash/redis"
+      callPattern: xread
+      argLiteral: { index: 0 }
+    capture:
+      channel: "arg0"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: upstash-xreadgroup
+    description: "@upstash/redis redis.xreadgroup(group, consumer, stream, id) -> queue:redis:<stream> consumed"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "@upstash/redis"
+      callPattern: xreadgroup
+      argLiteral: { index: 2 }
+    capture:
+      channel: "arg2"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: valkey-glide-command
+    description: "@valkey/valkey-glide client.<command>(...) -> db:redis (pub/sub + streams excluded)"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "@valkey/valkey-glide"
+      constructor: [GlideClient, GlideClusterClient, createClient]
+      callPattern: "*"
+      notCallPattern: "createClient|close|publish|xadd|xread|xreadgroup"
+    target:
+      idTemplate: "db:redis"
+      label: "Redis"
+
+  - id: valkey-glide-publish
+    description: "@valkey/valkey-glide client.publish(message, channel) -> queue:redis:<channel>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@valkey/valkey-glide"
+      constructor: [GlideClient, GlideClusterClient, createClient]
+      callPattern: publish
+    capture:
+      channel: "arg1"
+    target:
+      idTemplate: "queue:redis:{channel}"
+      label: "Redis {channel}"
+
+  - id: valkey-glide-xadd
+    description: "@valkey/valkey-glide client.xadd(stream, values) -> queue:redis:<stream>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "@valkey/valkey-glide"
+      constructor: [GlideClient, GlideClusterClient, createClient]
+      callPattern: xadd
+    capture:
+      channel: "arg0"
     target:
       idTemplate: "queue:redis:{channel}"
       label: "Redis {channel}"
@@ -719,9 +916,6 @@ rules:
     target:
       idTemplate: "db:dynamodb:{table}"
       label: "DynamoDB {table}"
-
-  # ================================================================== GCP / Google AI (import-level dependencies)
-  # Static ids: project/instance/database names come from runtime config, not source.
 
   - id: gcp-spanner-ts
     description: "@google-cloud/spanner client import"

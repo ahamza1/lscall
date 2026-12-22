@@ -9,9 +9,12 @@
 # - Identity / auth / push providers         -> edgeKind uses,      nodeKind external_api
 # - Calls are matched as precisely as the grammar allows (specific callPattern and, where the SDK
 #   requires `new X()`, a `constructor` constraint) so `exact` is honest.
+# - Packages that only wrap their vendor in hooks, middleware or components are
+#   matched on import.
+# - AI wrappers map to the provider's id, never to one of their own. The Vercel AI SDK is in src/extractors/ts-ai.ts.
 pack: saas
 version: "1.0.0"
-description: Payments, messaging, AI and identity SDKs (Stripe, Twilio, SendGrid, OpenAI, Azure OpenAI, Anthropic, Gemini, Bedrock, Auth0, Okta, Cognito, Supabase Auth, Firebase).
+description: Payments, messaging, AI, identity, developer and product SDKs (Stripe, Twilio, SendGrid, Slack, OpenAI, Azure OpenAI, Anthropic, Gemini, Bedrock, LangChain, Auth0, Okta, Cognito, Entra ID, Supabase Auth, Firebase, GitHub).
 rules:
   # ------------------------------------------------------------------ payments
   - id: stripe-api
@@ -55,6 +58,8 @@ rules:
       label: "SendGrid Mail"
 
   # ------------------------------------------------------------------ AI
+  # Clients whose base URL is not plainly the SDK's vendor (openai, @anthropic-ai/sdk, LangChain) do not reach these
+  # rules: ts-ai.ts reports them.
   - id: openai-api
     description: "OpenAI SDK v4+: openai.chat.completions.create, responses.create, embeddings.create, images/audio/moderations"
     layer: saas
@@ -184,6 +189,134 @@ rules:
       idTemplate: "saas:bedrock"
       label: "Amazon Bedrock"
 
+  # ================================================================== LangChain JS (the model class names the provider)
+  - id: langchain-openai
+    description: "LangChain new ChatOpenAI(...) -> saas:openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["@langchain/openai", langchain, "@langchain/community"]
+      constructor: [ChatOpenAI, OpenAI, OpenAIEmbeddings, OpenAIChat]
+    target:
+      idTemplate: "saas:openai"
+      label: "OpenAI API"
+
+  - id: langchain-azure-openai
+    description: "LangChain new AzureChatOpenAI(...) -> saas:azure-openai"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["@langchain/openai", "@langchain/azure-openai", langchain, "@langchain/community"]
+      constructor: [AzureChatOpenAI, AzureOpenAI, AzureOpenAIEmbeddings]
+    target:
+      idTemplate: "saas:azure-openai"
+      label: "Azure OpenAI"
+
+  - id: langchain-anthropic
+    description: "LangChain new ChatAnthropic(...) -> saas:anthropic"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["@langchain/anthropic", langchain, "@langchain/community"]
+      constructor: [ChatAnthropic, ChatAnthropicMessages]
+    target:
+      idTemplate: "saas:anthropic"
+      label: "Anthropic API"
+
+  - id: langchain-gemini
+    description: "LangChain new ChatGoogleGenerativeAI(...) -> saas:gemini"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["@langchain/google-genai", langchain, "@langchain/community"]
+      constructor: [ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings]
+    target:
+      idTemplate: "saas:gemini"
+      label: "Google Gemini API"
+
+  - id: langchain-bedrock
+    description: "LangChain new ChatBedrockConverse(...) -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["@langchain/aws", langchain, "@langchain/community"]
+      constructor: [ChatBedrockConverse, BedrockEmbeddings, BedrockChat, Bedrock]
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  - id: slack-web-api
+    description: "WebClient: web.chat.postMessage(..), web.apiCall(..); Bolt: app.client.chat.postMessage(..)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["@slack/web-api", "@slack/bolt"]
+      constructor: [WebClient, App]
+      callPattern: ["*.*", "*.*.*", "*.*.*.*", "apiCall|filesUploadV2|paginate"]
+    target:
+      idTemplate: "saas:slack"
+      label: "Slack API"
+
+  - id: slack-bolt-app
+    description: "@slack/bolt new App({ token, signingSecret }): the app talks to Slack on start and in its listeners"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "@slack/bolt"
+      constructor: App
+    target:
+      idTemplate: "saas:slack"
+      label: "Slack API"
+
+  - id: slack-webhook
+    description: "new IncomingWebhook(url).send(..)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: "@slack/webhook"
+      constructor: IncomingWebhook
+      callPattern: send
+    target:
+      idTemplate: "saas:slack"
+      label: "Slack API"
+
+  - id: github-octokit
+    description: "octokit.rest.issues.create(..), octokit.issues.create(..), octokit.request|graphql|paginate(..), getOctokit(token).rest.*"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: [octokit, "@octokit/rest", "@octokit/core", "@octokit/action", "@octokit/app", "@actions/github"]
+      constructor: [Octokit, getOctokit, App]
+      callPattern: ["rest|octokit.**.*", "*.*", "request|graphql|paginate"]
+      notCallPattern: "hook|log|webhooks|oauth.**"
+    target:
+      idTemplate: "saas:github"
+      label: "GitHub API"
+
   # ------------------------------------------------------------------ identity
   - id: auth0-client
     description: "auth0 node SDK: new ManagementClient(...) / new AuthenticationClient(...) then client.users.getAll(...), client.oauth.passwordGrant(...)"
@@ -225,6 +358,34 @@ rules:
     target:
       idTemplate: "saas:cognito"
       label: "Amazon Cognito"
+
+  - id: entra-azure-identity
+    description: "@azure/identity new DefaultAzureCredential() / ClientSecretCredential(..) -> saas:entra"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "@azure/identity"
+      constructor: [DefaultAzureCredential, ClientSecretCredential, ClientCertificateCredential, ClientAssertionCredential, ManagedIdentityCredential, WorkloadIdentityCredential, OnBehalfOfCredential, InteractiveBrowserCredential, DeviceCodeCredential, AuthorizationCodeCredential, UsernamePasswordCredential, EnvironmentCredential]
+    target:
+      idTemplate: "saas:entra"
+      label: "Microsoft Entra ID"
+
+  - id: entra-msal
+    description: "MSAL: new ConfidentialClientApplication(cfg).acquireTokenByCode|ByClientCredential|OnBehalfOf(..), browser loginPopup|loginRedirect|acquireTokenSilent(..)"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["@azure/msal-node", "@azure/msal-browser"]
+      constructor: [ConfidentialClientApplication, PublicClientApplication, createStandardPublicClientApplication, createNestablePublicClientApplication, createPublicClientApplication]
+      callPattern: "acquireTokenByCode|acquireTokenByClientCredential|acquireTokenOnBehalfOf|acquireTokenSilent|acquireTokenByRefreshToken|acquireTokenByDeviceCode|acquireTokenByUsernamePassword|acquireTokenInteractive|acquireTokenPopup|acquireTokenRedirect|getAuthCodeUrl|loginPopup|loginRedirect|ssoSilent|handleRedirectPromise"
+    target:
+      idTemplate: "saas:entra"
+      label: "Microsoft Entra ID"
 
   # Supabase Auth: const supabase = createClient(url, key); supabase.auth.signInWithPassword(...),
   # supabase.auth.admin.listUsers(). Tables (.from) are in data.yaml; storage/functions in cloud-telemetry.yaml.

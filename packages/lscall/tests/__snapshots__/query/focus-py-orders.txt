@@ -16,9 +16,9 @@ Callees (9)
       ! env BILLING_URL from .env.example
       at py-orders:app/billing.py:8
   SQL orders  [table · Data · hop +1]
-    py-orders -> SQL orders: queries
-      queries x1 · exact
-      at py-orders:app/models.py:10
+    py-orders -> SQL orders: queries, reads, writes
+      queries x1, reads_from x1, writes_to x1 · exact
+      at py-orders:app/main.py:24, py-orders:app/main.py:37, py-orders:app/models.py:10
   orders.created  [queue · Messaging · hop +1]
     py-orders -> orders.created: pub orders.created
       publishes x1 · exact

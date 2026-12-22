@@ -55,6 +55,7 @@ describe("ts-http server routes", () => {
     const r = await run({
       "app/express.ts": `app.get("/e/:id", h);\nrouter.post("/e", a, b);`,
       "app/fast.ts": `fastify.get("/f", async () => 1);\nfastify.route({ method: ["GET", "POST"], url: "/g", handler });`,
+      "app/main.ts": `import { NestFactory } from "@nestjs/core"; const nest = await NestFactory.create(AppModule);`,
       "app/nest.ts": `@Controller("cats")\nexport class C {\n  @Get(":id")\n  one() {}\n  @Post()\n  add() {}\n}`,
     });
     const ids = r.nodes.filter((n) => n.kind === "route").map((n) => n.id).sort();

@@ -19,10 +19,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Codex plugin manifest and marketplace entry (`.codex-plugin/`, `.agents/plugins/marketplace.json`).
 - `tests/plugin-manifests.test.ts` checks that plugin versions match the `lscall` package, that skill frontmatter matches its folder, that manifest paths exist, that the skill documents every command.
 - "Agent plugins" install section in the README.
+- **Quarkus and JAX-RS:** routes, MicroProfile REST clients, Reactive Messaging channels, Panache, and services whose REST interface is generated from an OpenAPI file.
+- **ActiveMQ and JMS** in every language as `queue:jms:<name>`: plain JMS, message-driven beans, Camel, Apache.NMS and STOMP clients.
+- **SQL Server and DB2** drivers in every language, and stored procedures as `db:sql:proc:<name>`.
+- **AI:** Vercel AI SDK, LangChain and LiteLLM resolved to the provider.
+- **TypeScript:** Hono, Koa, Drizzle queries, `ky`, `got`, `iovalkey`, `@planetscale/database`, and SDK clients that are created and called in one expression.
+- **Python:** Django REST Framework routers, `aiohttp`, SQLModel, and reads and writes through the SQLAlchemy ORM.
+- **Go, Kotlin, Ruby and Rust:** Fiber, Ktor, and wider route, messaging and SDK support.
+- **Deployment files:** Serverless Framework, AWS SAM and CloudFormation, and Kubernetes Ingress.
+- **SaaS:** Entra, Slack and GitHub, plus Elasticsearch, Auth0, Okta, Twilio and SendGrid in more languages.
+- `scan` warns about known SDKs without a rule, files that could not be analysed, skipped minified bundles, and `.vue` and `.svelte` files.
 
 ### Changed
 
 - Added npm `keywords` to `lscall`, `lscall-full` and the Kotlin, C# and Ruby grammar packs.
+- **Upgrading:** re-scan the base before running `diff` or `merge` against a graph written by 0.1.0. Many route and table ids are now more complete, so an old graph shows them as removed and added.
+- Route ids include the prefix of the router they are mounted on, including across files. When the prefix cannot be resolved the route is `inferred` with a reason; it used to be `exact` without the prefix.
+- SQL names are canonical: `[dbo].[orders]`, `"dbo"."orders"` and `dbo.orders` are all `db:sql:orders`. Schemas other than `dbo` are kept.
+- Inferred edges from rules state the constant, environment variable or config value they came from.
+
+### Fixed
+
+- The table of a SQL statement is no longer taken from comments, string literals, `extract(... FROM ...)` or CTE names.
+- A half-written `import x from ;` no longer aborts a scan.
+- One very long expression (thousands of chained calls or joined strings) no longer aborts a scan: only that expression is skipped, with a warning.
+- Dangling and self-referencing symlinks no longer stop a scan. Python virtual environments are skipped.
+- Large graphs merge much faster: a node's locations are sorted once instead of on every merge.
 
 ## [0.1.0] - 2026-12-21
 

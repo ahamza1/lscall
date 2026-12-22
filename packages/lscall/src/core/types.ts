@@ -120,6 +120,8 @@ export interface CallNode {
     rule?: string;
     /** Server route handler as the framework names it (e.g. Rails `UsersController#index`); optional. */
     handler?: string;
+    /** Public host of an ingress / gateway route (Kubernetes Ingress, HTTPRoute, OpenShift Route). */
+    host?: string;
   };
 }
 

@@ -1,7 +1,7 @@
 import { edgeId, kafkaId } from "../core/canonical.js";
 import type { CallEdge, CallNode, Confidence } from "../core/types.js";
 import type { ExtractContext, ExtractResult, Extractor, Unresolved } from "./types.js";
-import { Node, SyntaxKind, evidenceOf, locOf, propertyOf, resolveString, resolveStringList, serviceNode, tsFiles, type Resolved } from "./ts-shared.js";
+import { Node, SyntaxKind, evidenceOf, locOf, propertyOf, resolveString, resolveStringList, serviceNode, tsFiles, type Resolved, nodesOfKind } from "./ts-shared.js";
 
 /**
  * kafkajs extraction.
@@ -45,7 +45,7 @@ export const tsKafkaExtractor: Extractor = {
         edges.push({ id: edgeId(source, dir, target), source, target, kind: dir, confidence: conf, locations: [loc], ambiguityReason: reason, resolvedFrom: evidenceOf(r) });
       };
 
-      for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      for (const call of nodesOfKind(sf, SyntaxKind.CallExpression)) {
         const callee = call.getExpression();
         if (!Node.isPropertyAccessExpression(callee)) continue;
         const arg = call.getArguments()[0];

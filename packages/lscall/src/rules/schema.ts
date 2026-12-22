@@ -100,7 +100,9 @@
  *   prop:    object-literal property access; resolved with resolveString (env/const/config aware).
  *            A numeric prop (round 4) indexes an array literal: `arg0.Entries.0.EventBusName` (TS;
  *            other languages' ArgViews may report arrays as opaque => capture *dynamic*).
- *   transform: `lower` | `upper` | `sqlTable` (first table after FROM/INTO/UPDATE/JOIN/TABLE in a SQL string)
+ *   transform: `lower` | `upper` | `sqlTable` (first table after FROM/INTO/UPDATE/JOIN/TABLE in a SQL string,
+ *            unquoted, without SQL Server's default `dbo` schema)
+ *            | `sqlProc` (procedure called by `{call p(?)}`, `CALL p(...)`, `EXEC p`; target id `db:sql:proc:{p}`)
  *            | `lastSegment` (after the last `/` or `:`)
  *            | `snake` (round 4: `OrderItem` / `orderItem` -> `order_item`; no pluralisation)
  *            | `firstWord` (round 4: text before the first whitespace: `"users as u"` -> `users`).
@@ -232,7 +234,7 @@ type Missing<T, L extends readonly unknown[]> = Exclude<T, L[number]>;
 const _exhaustive: [Missing<NodeKind, typeof NODE_KINDS>, Missing<EdgeKind, typeof EDGE_KINDS>, Missing<Layer, typeof RULE_LAYERS>, Missing<Confidence, typeof CONFIDENCES>] extends [never, never, never, never] ? true : false = true;
 void _exhaustive;
 
-export const CAPTURE_TRANSFORMS = ["lower", "upper", "sqlTable", "lastSegment", "snake", "firstWord"] as const;
+export const CAPTURE_TRANSFORMS = ["lower", "upper", "sqlTable", "sqlProc", "lastSegment", "snake", "firstWord"] as const;
 export type CaptureTransform = (typeof CAPTURE_TRANSFORMS)[number];
 
 export type CaptureSource =

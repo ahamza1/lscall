@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
-import { Node, Project, SyntaxKind, type SourceFile } from "ts-morph";
+import { Node, Project, SyntaxKind, ts, type KindToNodeMappings, type SourceFile } from "ts-morph";
 import type { CallNode, SourceLocation } from "../core/types.js";
-import type { ExtractContext } from "./types.js";
+import type { ExtractContext, Unresolved } from "./types.js";
 import { getConfig } from "../resolvers/config.js";
 
 const TS_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
@@ -9,6 +9,75 @@ const TS_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 /** Files the TS extractors examine (declaration files excluded). */
 export function isTsLike(file: string): boolean {
   return TS_EXT.test(file) && !/\.d\.[cm]?ts$/.test(file);
+}
+
+/**
+ * A packed bundle: thousands of statements on one line. ts-morph rescans the whole line for each of them, so such a
+ * file takes minutes. Long embedded data (base64, one string) has few of these characters and is parsed as usual.
+ */
+function isPacked(text: string): boolean {
+  if (text.length < 100_000) return false;
+  return text.split("\n").some((l) => l.length >= 100_000 && (l.match(/[;{}]/g)?.length ?? 0) > 2_000);
+}
+
+export const BUNDLE_SKIPPED = "minified bundle skipped";
+
+/** Nesting that ts-morph and the resolvers, which recurse, handle safely within the default JS call stack. */
+const MAX_DEPTH = 800;
+const CHAIN_KINDS = new Set([SyntaxKind.CallExpression, SyntaxKind.PropertyAccessExpression, SyntaxKind.ElementAccessExpression, SyntaxKind.BinaryExpression, SyntaxKind.ParenthesizedExpression, SyntaxKind.NonNullExpression, SyntaxKind.ConditionalExpression, SyntaxKind.ArrayLiteralExpression, SyntaxKind.ObjectLiteralExpression, SyntaxKind.PropertyAssignment, SyntaxKind.NewExpression]);
+
+/** The deepest node of a file and its ancestors, root first; undefined when the file is shallow enough. */
+function deepPath(root: ts.Node): ts.Node[] | undefined {
+  type Item = { node: ts.Node; depth: number; up?: Item };
+  let deepest: Item = { node: root, depth: 0 };
+  const stack: Item[] = [deepest];
+  for (let it = stack.pop(); it; it = stack.pop()) {
+    if (it.depth > deepest.depth) deepest = it;
+    const up = it;
+    ts.forEachChild(it.node, (c) => void stack.push({ node: c, depth: up.depth + 1, up }));
+  }
+  if (deepest.depth <= MAX_DEPTH) return undefined;
+  const path: ts.Node[] = [];
+  for (let it: Item | undefined = deepest; it; it = it.up) path.push(it.node);
+  return path.reverse();
+}
+
+/**
+ * Generated code can chain thousands of calls or join thousands of strings in one expression, which would overflow
+ * the call stack and lose the whole scan. Replaces such an expression with `0`, padded so that every other position
+ * in the file stays the same. `text` is undefined when the nesting is not one long expression.
+ */
+function cutDeepExpressions(text: string): { text?: string; lines: number[] } {
+  const lines: number[] = [];
+  // each level needs at least one of these characters
+  if ((text.match(/[.+([{?&|,:]/g)?.length ?? 0) < MAX_DEPTH / 2) return { text, lines };
+  for (let round = 0; round < 50; round++) {
+    const sf = ts.createSourceFile("x.tsx", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
+    const path = deepPath(sf);
+    if (!path) return { text, lines };
+    // the longest run of expression nodes on the way down
+    let best = { from: 0, length: 0 };
+    for (let i = 0; i < path.length; i++) {
+      let j = i;
+      while (j < path.length && CHAIN_KINDS.has(path[j].kind) && (j > i || path[j].kind !== SyntaxKind.PropertyAssignment)) j++;
+      if (j - i > best.length) best = { from: i, length: j - i };
+      i = Math.max(i, j - 1);
+    }
+    if (best.length < MAX_DEPTH / 4) break;
+    const start = path[best.from].getStart(sf);
+    const end = path[best.from].end;
+    lines.push(sf.getLineAndCharacterOfPosition(start).line + 1);
+    text = `${text.slice(0, start)}0${text.slice(start + 1, end).replace(/[^\r\n]/g, " ")}${text.slice(end)}`;
+  }
+  return { lines: [1] };
+}
+
+const packedFiles = new WeakMap<ExtractContext, Unresolved[]>();
+
+/** JS/TS code left out of the project: packed bundles, and expressions nested too deeply. Reported, never silent. */
+export function skippedBundles(ctx: ExtractContext): Unresolved[] {
+  getProject(ctx);
+  return packedFiles.get(ctx) ?? [];
 }
 
 const projectCache = new WeakMap<ExtractContext, Project>();
@@ -26,10 +95,19 @@ export function getProject(ctx: ExtractContext): Project {
     skipLoadingLibFiles: true,
     compilerOptions: { allowJs: true, noResolve: true, noLib: true, types: [], jsx: 1 },
   });
+  const packed: Unresolved[] = [];
+  packedFiles.set(ctx, packed);
   for (const f of ctx.files) {
     if (!isTsLike(f)) continue;
     try {
-      p.createSourceFile(f, ctx.readText(f), { overwrite: true });
+      const source = ctx.readText(f);
+      if (isPacked(source)) {
+        packed.push({ file: ctx.relPath(f), line: 1, reason: BUNDLE_SKIPPED });
+        continue;
+      }
+      const { text, lines } = cutDeepExpressions(source);
+      for (const line of lines) packed.push({ file: ctx.relPath(f), line, reason: "expression nested too deeply to analyse" });
+      if (text !== undefined) p.createSourceFile(f, text, { overwrite: true });
     } catch {
       /* unreadable file: skip */
     }
@@ -43,10 +121,58 @@ export function tsFiles(ctx: ExtractContext): SourceFile[] {
   return ctx.files.filter(isTsLike).map((f) => p.getSourceFile(f)).filter((s): s is SourceFile => !!s);
 }
 
+// ---------------------------------------------------------------- syntax index
+
+function childrenOf(n: ts.Node): ts.Node[] {
+  const out: ts.Node[] = [];
+  ts.forEachChild(n, (c) => void out.push(c));
+  return out;
+}
+
+const indexCache = new WeakMap<SourceFile, Map<SyntaxKind, ts.Node[]>>();
+
+/**
+ * Compiler nodes of one kind in a file, in document order (as `getDescendantsOfKind`). The file is walked once for
+ * all kinds and all extractors; filter these raw nodes first and `wrapNode` only the ones that matter, because
+ * creating ts-morph wrappers costs far more than the walk.
+ */
+export function rawOfKind(sf: SourceFile, kind: SyntaxKind): readonly ts.Node[] {
+  let index = indexCache.get(sf);
+  if (!index) {
+    const map = new Map<SyntaxKind, ts.Node[]>();
+    // own stack: thousands of chained calls or joined strings nest deeper than the JS call stack allows
+    const stack: ts.Node[] = childrenOf(sf.compilerNode).reverse();
+    for (let n = stack.pop(); n; n = stack.pop()) {
+      const l = map.get(n.kind);
+      if (l) l.push(n);
+      else map.set(n.kind, [n]);
+      const children = childrenOf(n);
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    }
+    indexCache.set(sf, (index = map));
+  }
+  return index.get(kind) ?? [];
+}
+
+/** The ts-morph node of a compiler node of `sf` (the same object every other ts-morph call returns). */
+export function wrapNode(sf: SourceFile, raw: ts.Node): Node {
+  // `_getNodeFromCompilerNode` is what getDescendantsOfKind uses; the public API has no direct equivalent
+  const wrap = (sf as unknown as { _getNodeFromCompilerNode?: (n: ts.Node) => Node })._getNodeFromCompilerNode;
+  if (typeof wrap === "function") return wrap.call(sf, raw);
+  return sf.getDescendantsOfKind(raw.kind).find((n) => n.compilerNode === raw)!;
+}
+
+/** `sf.getDescendantsOfKind(kind)` over the shared index, optionally filtered before wrapping. */
+export function nodesOfKind<K extends SyntaxKind>(sf: SourceFile, kind: K, keep?: (n: ts.Node) => boolean): KindToNodeMappings[K][] {
+  const raw = rawOfKind(sf, kind);
+  return (keep ? raw.filter(keep) : raw).map((n) => wrapNode(sf, n) as KindToNodeMappings[K]);
+}
+
 export function locOf(ctx: ExtractContext, node: Node): SourceLocation {
   const sf = node.getSourceFile();
-  const { line, column } = sf.getLineAndColumnAtPos(node.getStart());
-  return { repo: ctx.repo, file: ctx.relPath(sf.getFilePath()), line, column };
+  // the compiler's cached line map: ts-morph's getLineAndColumnAtPos rescans the file on every call
+  const { line, character } = sf.compilerNode.getLineAndCharacterOfPosition(node.getStart());
+  return { repo: ctx.repo, file: ctx.relPath(sf.getFilePath()), line: line + 1, column: character + 1 };
 }
 
 export function serviceNode(service: string, loc: SourceLocation): CallNode {
@@ -107,7 +233,7 @@ export interface Resolved {
   evidence?: string[];
 }
 
-function unwrap(n: Node): Node {
+export function unwrap(n: Node): Node {
   for (;;) {
     if (Node.isParenthesizedExpression(n) || Node.isAsExpression(n) || Node.isNonNullExpression(n) || Node.isSatisfiesExpression(n) || Node.isTypeAssertion(n)) n = n.getExpression();
     else return n;
@@ -124,13 +250,27 @@ function placeholderName(n: Node): string {
 /** Source file a relative module specifier points to (`./x`, `./x.js`, `./x/index`), else undefined. */
 export function importedSourceFile(ctx: ExtractContext, sf: SourceFile, spec: string): SourceFile | undefined {
   if (!spec.startsWith(".")) return undefined;
-  const base = resolve(dirname(sf.getFilePath()), spec).replace(/\.(?:[cm]?js|jsx)$/, "");
+  return sourceFileAt(ctx, resolve(dirname(sf.getFilePath()), spec));
+}
+
+/** Source file for an absolute module path without (or with a JS) extension, trying the usual extensions and `index` files. */
+export function sourceFileAt(ctx: ExtractContext, abs: string): SourceFile | undefined {
+  const base = abs.replace(/\.(?:[cm]?js|jsx)$/, "");
   const p = getProject(ctx);
-  for (const c of [base, base + ".ts", base + ".tsx", base + ".js", base + ".jsx", join(base, "index.ts"), join(base, "index.js")]) {
+  const exts = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
+  for (const c of [base, ...exts.map((e) => base + e), ...exts.map((e) => join(base, "index" + e))]) {
     const f = p.getSourceFile(c);
     if (f) return f;
   }
   return undefined;
+}
+
+/** Is an exported `let`/`var` assigned again in its own file? */
+function reassigned(sf: SourceFile, d: import("ts-morph").VariableDeclaration): boolean {
+  const list = d.getParent();
+  if (Node.isVariableDeclarationList(list) && list.getDeclarationKind() === "const") return false;
+  const name = d.getName();
+  return rawOfKind(sf, SyntaxKind.BinaryExpression).some((b) => ts.isBinaryExpression(b) && b.operatorToken.kind >= SyntaxKind.FirstAssignment && b.operatorToken.kind <= SyntaxKind.LastAssignment && ts.isIdentifier(b.left) && b.left.text === name);
 }
 
 function findConst(ctx: ExtractContext, ident: Node, name: string, depth: number): { init: Node; note: string } | undefined {
@@ -153,9 +293,9 @@ function findConst(ctx: ExtractContext, ident: Node, name: string, depth: number
     for (const imp of sf.getImportDeclarations()) {
       for (const spec of imp.getNamedImports()) {
         if ((spec.getAliasNode()?.getText() ?? spec.getName()) !== name) continue;
-        const target = importedSourceFile(ctx, sf, imp.getModuleSpecifierValue());
+        const target = importedSourceFile(ctx, sf, specifierOf(imp));
         const d = target?.getVariableDeclaration(spec.getName());
-        if (target && d && d.getInitializer()) return { init: d.getInitializer()!, note: `imported const ${name} (${ctx.relPath(target.getFilePath())})` };
+        if (target && d && d.getInitializer() && !reassigned(target, d)) return { init: d.getInitializer()!, note: `imported const ${name} (${ctx.relPath(target.getFilePath())})` };
       }
     }
   }
@@ -373,4 +513,10 @@ export function resolveStringList(ctx: ExtractContext, expr: Node, depth = 0): R
   });
 }
 
-export { SyntaxKind, Node };
+export { SyntaxKind, Node, ts };
+
+/** Module an import or export names, "" when it names none. ts-morph throws on a half-written `import x from ;`. */
+export function specifierOf(d: { compilerNode: { moduleSpecifier?: { kind: SyntaxKind } } }): string {
+  const s = d.compilerNode.moduleSpecifier as { kind: SyntaxKind; text?: string } | undefined;
+  return s?.kind === SyntaxKind.StringLiteral ? (s.text ?? "") : "";
+}

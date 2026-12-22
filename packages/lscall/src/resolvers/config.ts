@@ -36,12 +36,18 @@
  * Template placeholders (`FOO_VAL`, `<your-key>`, `${X}`, `CHANGEME`, `REPLACE_ME`, `TODO`, `xxx`)
  * are not values: they are skipped everywhere, so the lookup stays unresolved (-> dynamic edge).
  *
+ * `property(key, fromFile)` reads JVM application configuration (application.properties|yml,
+ * microprofile-config.properties) of the module containing `fromFile`; see ./properties.ts for scoping and
+ * profiles. It is separate from `lookup` because those keys are dotted and never process env names; the JVM
+ * extractor tries it first and then `lookup` with the env spelling (`stock.url` -> `STOCK_URL`).
+ *
  * Malformed files are skipped silently; the resolver never throws.
  */
 import { basename, dirname, resolve as resolvePath, sep } from "node:path";
 import { readFileSync } from "node:fs";
 import { LineCounter, isMap, isPair, isScalar, isSeq, parseAllDocuments, type Node as YNode } from "yaml";
 import type { ExtractContext } from "../extractors/types.js";
+import { buildPropertySource, type PropertyHit, type PropertySource } from "./properties.js";
 import { readTerraform, type IacBinding, type TfFile } from "./terraform.js";
 
 export type { IacBinding } from "./terraform.js";
@@ -67,6 +73,10 @@ export interface ConfigHit extends ConfigEntry {
 
 export interface ConfigResolver {
   lookup(name: string, fromAbsFile: string): ConfigHit | undefined;
+  /** Raw value of a Spring / Quarkus / MicroProfile property as seen from a JVM source file (=> `inferred`). */
+  property?(key: string, fromAbsFile: string): PropertyHit | undefined;
+  /** Property keys visible from a JVM source file, sorted. */
+  propertyKeys?(fromAbsFile: string): string[];
   /** All entries, sorted by (key, kind tier, file, line). For `--env` debugging and tests. */
   entries(): ConfigEntry[];
   /**
@@ -397,7 +407,10 @@ export function buildConfigResolver(ctx: ExtractContext, opts: { extraEnvFiles?:
   }
 
   let allEntries: ConfigEntry[] | undefined;
+  let properties: PropertySource | undefined;
   return {
+    property: (key, from) => (properties ??= buildPropertySource(ctx)).lookup(key, from),
+    propertyKeys: (from) => (properties ??= buildPropertySource(ctx)).keys(from),
     lookup(name, fromAbsFile) {
       const x = hitFrom(extra.filter((e) => e.key === name && !isPlaceholderValue(e.value)));
       if (x) return x;

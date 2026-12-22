@@ -1,15 +1,61 @@
-import type { Confidence } from "../../core/types.js";
-import { applyConfigHit, type Resolved } from "../ts-shared.js";
 import { registerLanguage } from "./registry.js";
-import { kwargsRecord, named, type SitterFile, type SitterHooks, type SyntaxNode } from "./sitter.js";
-import { toHttpTarget } from "./semantic.js";
-import { jvmIndex, MONGO_REPO_BASES, type JvmIndex } from "./jvm-index.js";
-import type { ArgView, LangBindingFact, LangCreationFact, LangFileFacts, LanguageExtractInput, LanguageFactExtractor, ProducerFact } from "./index.js";
+import { kwargsRecord, named, type SitterFile, type SyntaxNode } from "./sitter.js";
+import { ELASTIC_REPO_BASES, jvmIndex, MONGO_REPO_BASES, pick, type JvmIndex } from "./jvm-index.js";
+import {
+  annotationsOf,
+  classLiteral,
+  elements,
+  emptyResolved,
+  enclosingClass,
+  entityTable,
+  findClass,
+  httpCall,
+  importOf,
+  isClassLiteral,
+  isLambda,
+  isOverride,
+  lastSeg,
+  LiteralView,
+  mergeResolved,
+  methodName,
+  nestedAnnotations,
+  reportGap,
+  ResolvedView,
+  stepsOf,
+  topicFact,
+  unitOf,
+  upperFirst,
+  urlOf,
+  type Ann,
+  type Jvm,
+  type Step,
+  type TypeInfo,
+} from "./jvm-ast.js";
+import { alternatives, possibleValues, resolveAll, viewNode } from "./jvm-branches.js";
+import { jaxRsClient } from "./jvm-jaxrs-client.js";
+import { callbackBinding, connectionBinding, implicitJdbc, jdbcChain, jdbcType, storedProcedures } from "./jvm-jdbc.js";
+import { kotlinProperty, scopesOf, valueOf, type Decl } from "./jvm-scope.js";
+import { injectValue, jvmHooks } from "./jvm-config.js";
+import { jaxRs } from "./jvm-rest.js";
+import { jms } from "./jvm-jms.js";
+import { misreadDeclarations, repairKotlin } from "./jvm-kotlin.js";
+import { ktor } from "./jvm-ktor.js";
+import { httpClients } from "./jvm-http-clients.js";
+import { ANY_METHOD, httpMethods, withMethod } from "./jvm-methods.js";
+import { routerFunctions } from "./jvm-router-functions.js";
+import { spring } from "./jvm-spring.js";
+import { reactiveMessaging } from "./jvm-reactive.js";
+import type { Resolved } from "../ts-shared.js";
+import type { ArgView, LangBindingFact, LangCreationFact, LangFileFacts, LanguageExtractInput, LanguageFactExtractor } from "./types.js";
 
 /**
  * Java + Kotlin fact extractor (Phase 3, M3). Registers two extractors ("java" / grammar java and
- * "kotlin" / grammar kotlin) sharing one implementation; grammar differences are confined to the small
- * adapters below (annotations, declarations, classes, call steps).
+ * "kotlin" / grammar kotlin) sharing one implementation; grammar differences are confined to the
+ * adapters in jvm-ast.ts. Further framework semantics live beside this file: jvm-rest.ts (JAX-RS, MicroProfile
+ * REST clients), jvm-reactive.ts (reactive messaging), jvm-jms.ts (JMS API, @MessageDriven, Camel),
+ * jvm-jaxrs-client.ts, jvm-branches.ts (SQL chosen by a
+ * branch), jvm-ktor.ts and jvm-jdbc.ts (connection chains and callbacks, StoredProcedure subclasses).
+ * Names are looked up lexically (jvm-scope.ts): the innermost declaration wins, also when its type is unknown.
  *
  * Rule-matcher facts (rules/jvm.yaml, `languages: [java, kotlin]`):
  * - imports: `import a.b.C` -> { module: "a.b" (package path), importedName: "C", local: "C" };
@@ -21,43 +67,36 @@ import type { ArgView, LangBindingFact, LangCreationFact, LangFileFacts, Languag
  *   another binding (origin derived; a declared, imported type wins over the inherited constructor).
  *   Spring Data repositories (`interface XRepository extends JpaRepository<E, ID>`, any file of the
  *   scan) bind as { module: org.springframework.data.repository, ctorName: <base, e.g. JpaRepository>,
- *   ctorArgs: [<E's table>] } so `ctorArg0` captures the table.
+ *   ctorArgs: [<E's table>] } so `ctorArg0` captures the table. Quarkus Panache entities (the class and its
+ *   instances) and repositories bind the same way with module io.quarkus.panache.
  * - calls: every call rooted at a binding (`this.x` roots too). AWS-SDK-v2-style builder arguments
  *   (`X.builder().bucket("b").key(k).build()`, or a `b -> b.bucket("b")` lambda) are exposed as kwargs
  *   (`kwarg:bucket`), Kotlin named args natively.
  * - creations: `new T(..)` of imported types, plus one synthetic creation per JPA `@Entity` class
- *   ({ module: jakarta|javax.persistence, ctorName: "Entity", args: [<table>] }).
+ *   ({ module: jakarta|javax.persistence, ctorName: "Entity", args: [<table>] }), per
+ *   @NamedStoredProcedureQuery and per Spring Data @Procedure (args: [<procedure>]).
  *
  * Framework semantics (-> factsToGraph):
- * - Spring MVC/WebFlux routes: @RestController/@Controller (any class with mapping annotations),
- *   class-level @RequestMapping prefix(es), @Get/Post/Put/Delete/PatchMapping, @RequestMapping(method =
+ * - Spring MVC/WebFlux routes (jvm-spring.ts; functional endpoints: jvm-router-functions.ts): @RestController/@Controller
+ *   (any concrete class with mapping annotations, its own or inherited), application base path, class-level @RequestMapping prefix(es), @Get/Post/Put/Delete/PatchMapping, @RequestMapping(method =
  *   RequestMethod.X | {..}), value/path attributes, arrays (cross product). Feign `@FeignClient`
  *   interfaces produce client calls instead.
  * - Listeners: @KafkaListener(topics = "a" | {"a","b"} | ["a"] | CONST | "${prop}") -> kafka consumes
  *   (topicPattern -> dynamic); @SqsListener / @RabbitListener / @JmsListener -> queue consumes.
  * - KafkaTemplate.send(topic | ProducerRecord) and kafka-clients KafkaProducer.send(ProducerRecord) ->
  *   publishes; KafkaConsumer.subscribe(List.of(..)) -> consumes.
- * - HTTP clients: RestTemplate verbs / exchange(url, HttpMethod.X); WebClient / RestClient
+ * - HTTP clients (java.net.http and OkHttp: jvm-http-clients.ts; method names: jvm-methods.ts): RestTemplate verbs / exchange(url, HttpMethod.X); WebClient / RestClient
  *   `.get().uri("/p", ..)`, `.method(HttpMethod.X).uri(..)`, base URL from `WebClient.create(base)` /
  *   `.baseUrl(base)` (field, constructor assignment or inline); RestTemplateBuilder.rootUri(base).
  * - gRPC: `XGrpc.newBlockingStub(ch).charge(r)` (also newStub/newFutureStub, `with*` options, stub
  *   fields/locals, Kotlin `XGrpcKt.XCoroutineStub(ch)`) -> grpc:<pkg.X>/<Charge>, pkg from the .proto
  *   in the scan; `class S extends XGrpc.XImplBase` overrides -> rpcServers.
- * - Spring `${prop[:default]}` placeholders (in string literals and @Value-injected fields/params)
- *   resolve through application*.properties|yml of the owning service, then the relaxed env name
- *   (BILLING_URL) through ctx.config; unresolved -> placeholder + problem (=> inferred/dynamic).
+ * - `${prop[:default]}` placeholders (string literals, @Value and @ConfigProperty fields/params) resolve
+ *   through the configuration files of the module containing the source file (resolvers/properties.ts), then
+ *   the env name (BILLING_URL) through ctx.config; unresolved -> placeholder + problem (=> inferred/dynamic).
  */
 
 // ------------------------------------------------------------------ small values
-
-const MAPPINGS: Record<string, string | null> = {
-  GetMapping: "GET",
-  PostMapping: "POST",
-  PutMapping: "PUT",
-  DeleteMapping: "DELETE",
-  PatchMapping: "PATCH",
-  RequestMapping: null,
-};
 
 const REST_TEMPLATE: Record<string, string> = {
   getForObject: "GET",
@@ -75,28 +114,6 @@ const REST_TEMPLATE: Record<string, string> = {
 };
 
 const WEB_VERBS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
-
-/** Package of well-known types, used only to disambiguate wildcard imports. */
-const KNOWN_PKGS: Record<string, string> = {
-  KafkaTemplate: "org.springframework.kafka.core",
-  RestTemplate: "org.springframework.web.client",
-  RestClient: "org.springframework.web.client",
-  WebClient: "org.springframework.web.reactive.function.client",
-  JdbcTemplate: "org.springframework.jdbc.core",
-  NamedParameterJdbcTemplate: "org.springframework.jdbc.core.namedparam",
-  RedisTemplate: "org.springframework.data.redis.core",
-  StringRedisTemplate: "org.springframework.data.redis.core",
-  EntityManager: "jakarta.persistence",
-  Connection: "java.sql",
-  Statement: "java.sql",
-  PreparedStatement: "java.sql",
-  S3Client: "software.amazon.awssdk.services.s3",
-  SqsClient: "software.amazon.awssdk.services.sqs",
-  KafkaProducer: "org.apache.kafka.clients.producer",
-  KafkaConsumer: "org.apache.kafka.clients.consumer",
-  SqsTemplate: "io.awspring.cloud.sqs.operations",
-  S3Template: "io.awspring.cloud.s3",
-};
 
 const LISTENERS: Record<string, { system: string; attrs: string[]; positional: boolean; last?: boolean }> = {
   KafkaListener: { system: "kafka", attrs: ["topics"], positional: false },
@@ -146,278 +163,24 @@ const SERVICEBUS_SUBCLIENTS: Record<string, string> = {
   sessionProcessor: "ServiceBusProcessorClient",
 };
 
-const isClassLiteral = (text: string) => /(?:\.class|::class(?:\.java)?)$/.test(text.trim());
 
-const upperFirst = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-const lastSeg = (s: string) => s.slice(s.lastIndexOf(".") + 1);
+/** Methods a Panache entity / repository inherits and calls unqualified. */
+const PANACHE_INHERITED = /^(?:find|findById|findByIdOptional|findByIds|findAll|list|listAll|stream|streamAll|count|persist|persistAndFlush|persistOrUpdate|update|delete|deleteAll|deleteById)$/;
 
-/** A constant string as an ArgView (synthetic facts: entity / repository table names). */
-class LiteralView implements ArgView {
-  constructor(
-    readonly text: string,
-    private readonly notes: string[] = [],
-  ) {}
-  get bareText(): string {
-    return this.text;
-  }
-  isStringLike(): boolean {
-    return true;
-  }
-  resolveString(): Resolved {
-    return { text: this.text, notes: [...this.notes], problems: [], evidence: [] };
-  }
-  envName(): undefined {
-    return undefined;
-  }
-  prop(): "opaque" {
-    return "opaque";
-  }
-  asNew(): undefined {
-    return undefined;
-  }
-  keyword(): undefined {
-    return undefined;
-  }
-}
+/** SDKs whose first argument is SQL text. */
+const SQL_MODULE = /^(?:java\.sql|org\.springframework\.jdbc|(?:jakarta|javax)\.persistence|org\.hibernate)\b/;
 
-// ------------------------------------------------------------------ Spring placeholders & @Value
+/** Builder setters / synthetic kwargs that name a queue, topic or subject. */
+const NAME_KWARGS = ["subject", "queueUrl", "topicArn", "topic", "topicName", "queueName", "streamName"];
 
-const valueFields = new WeakMap<SitterFile, Map<string, SyntaxNode>>();
+/** Types whose calls are usually chained on `new T(..)`. */
+const CHAINED_CREATIONS = new Set(["SimpleJdbcCall", "SendGrid"]);
 
-/** Substitute `${key[:default]}` Spring placeholders in a literal. */
-function springResolve(file: SitterFile, text: string, depth: number): Resolved {
-  const out: Resolved = { text: "", notes: [], problems: [], evidence: [] };
-  const idx = jvmIndex(file.ctx);
-  const props = idx.props.get(file.ctx.serviceOf(file.abs));
-  const re = /\$\{([^}:]+)(?::([^}]*))?\}/g;
-  let last = 0;
-  for (let m: RegExpExecArray | null; (m = re.exec(text)); ) {
-    out.text += text.slice(last, m.index);
-    last = m.index + m[0].length;
-    const key = m[1].trim();
-    const p = props?.get(key);
-    if (p && depth < 5) {
-      const inner = p.value.includes("${") ? springResolve(file, p.value, depth + 1) : { text: p.value, notes: [], problems: [], evidence: [] };
-      out.text += inner.text;
-      out.notes.push(`spring property ${key} from ${p.rel}`, ...inner.notes);
-      out.problems.push(...inner.problems);
-      out.evidence!.push(`${p.rel}:${p.line}`, ...(inner.evidence ?? []));
-      continue;
-    }
-    const envName = key.replace(/[.\-]/g, "_").toUpperCase();
-    const tmp: Resolved = { text: "", notes: [], problems: [], evidence: [] };
-    if (/^[A-Z_][A-Z0-9_]*$/.test(envName) && applyConfigHit(file.ctx, tmp, envName, file.abs, (f) => `env ${envName} from ${f}`)) {
-      out.text += tmp.text;
-      out.notes.push(...(tmp.notes.length ? tmp.notes : [`spring property ${key} via ${envName}`]));
-      out.evidence!.push(...(tmp.evidence ?? []));
-      continue;
-    }
-    if (m[2] !== undefined) {
-      out.text += m[2];
-      out.notes.push("fallback default used");
-      continue;
-    }
-    out.text += "${" + key + "}";
-    out.problems.push(`unresolved Spring property: ${key}`);
-  }
-  out.text += text.slice(last);
+const dotted = (parts: Resolved[]): Resolved => {
+  const out = emptyResolved();
+  parts.forEach((p, i) => mergeResolved(out, i ? { ...p, text: "." + p.text } : p));
   return out;
-}
-
-const hooks: SitterHooks = {
-  resolve(file, node, depth) {
-    const u = file.unwrap(node);
-    if (u.type === "string_literal" || u.type === "text_block") {
-      const lit = file.stringLiteral(u);
-      return lit !== undefined && lit.includes("${") ? springResolve(file, lit, depth) : undefined;
-    }
-    const vf = valueFields.get(file);
-    if (!vf || !vf.size) return undefined;
-    let name: string | undefined;
-    if (u.type === "identifier" || u.type === "simple_identifier") name = u.text;
-    else if (u.type === "field_access" || u.type === "navigation_expression") {
-      const ch = file.chain(u);
-      if (ch && ch.root.startsWith("this.") && !ch.path.length) name = ch.root.slice(5);
-    }
-    const v = name !== undefined ? vf.get(name) : undefined;
-    if (!v || v.id === u.id) return undefined;
-    const r = file.resolve(v, depth + 1);
-    r.notes.unshift(`@Value ${name}`);
-    return r;
-  },
 };
-
-// ------------------------------------------------------------------ grammar adapters
-
-interface Ann {
-  name: string;
-  node: SyntaxNode;
-  positional: SyntaxNode[];
-  named: Map<string, SyntaxNode>;
-}
-
-function parseAnn(file: SitterFile, a: SyntaxNode): Ann | undefined {
-  const ann: Ann = { name: "", node: a, positional: [], named: new Map() };
-  if (file.language === "java") {
-    if (a.type !== "annotation" && a.type !== "marker_annotation") return undefined;
-    ann.name = lastSeg(a.childForFieldName("name")?.text ?? "");
-    for (const c of named(a.childForFieldName("arguments"))) {
-      if (c.type === "element_value_pair") {
-        const k = c.childForFieldName("key");
-        const v = c.childForFieldName("value");
-        if (k && v && !ann.named.has(k.text)) ann.named.set(k.text, v);
-      } else ann.positional.push(c);
-    }
-    return ann.name ? ann : undefined;
-  }
-  if (a.type !== "annotation") return undefined;
-  const kids = named(a);
-  const ut = kids.find((k) => k.type === "user_type");
-  const ci = kids.find((k) => k.type === "constructor_invocation");
-  const typeNode = ut ?? (ci ? named(ci).find((k) => k.type === "user_type") : undefined);
-  if (!typeNode) return undefined;
-  ann.name = lastSeg(typeNode.text.replace(/<[\s\S]*$/, ""));
-  const va = ci ? named(ci).find((k) => k.type === "value_arguments") : undefined;
-  for (const arg of named(va)) {
-    if (arg.type !== "value_argument") continue;
-    const ak = named(arg);
-    const hasEq = arg.children.some((c) => c && !c.isNamed && c.type === "=");
-    if (hasEq && ak.length >= 2 && ak[0].type === "simple_identifier") {
-      if (!ann.named.has(ak[0].text)) ann.named.set(ak[0].text, ak[ak.length - 1]);
-    } else if (ak.length) ann.positional.push(ak[ak.length - 1]);
-  }
-  return ann;
-}
-
-function annotationsOf(file: SitterFile, decl: SyntaxNode): Ann[] {
-  const out: Ann[] = [];
-  for (const mods of named(decl).filter((k) => k.type === "modifiers" || k.type === "parameter_modifiers")) {
-    for (const a of named(mods)) {
-      const p = parseAnn(file, a);
-      if (p) out.push(p);
-    }
-  }
-  return out;
-}
-
-/** Elements of an annotation array value (`{"a","b"}`, `["a"]`, `arrayOf("a")`), or the value itself. */
-function elements(file: SitterFile, node: SyntaxNode): SyntaxNode[] {
-  const u = file.unwrap(node);
-  if (u.type === "element_value_array_initializer" || u.type === "collection_literal" || u.type === "array_initializer") return named(u);
-  if (file.isCall(u)) {
-    const c = file.call(u);
-    const fn = c?.chain ? [c.chain.root, ...c.chain.path].join(".") : "";
-    if (c && /^(?:arrayOf|listOf|setOf|List\.of|Set\.of|Arrays\.asList|Collections\.singletonList|Collections\.singleton|mutableListOf)$/.test(fn)) return c.args;
-  }
-  return [u];
-}
-
-const enumName = (n: SyntaxNode) => lastSeg(n.text.trim());
-
-interface TypeInfo {
-  base: string;
-  simple: string;
-  outer?: string;
-  module?: string;
-}
-
-interface ClassInfo {
-  node: SyntaxNode;
-  name: string;
-  anns: Ann[];
-  supers: string[];
-  isInterface: boolean;
-  methods: SyntaxNode[];
-}
-
-function classesOf(file: SitterFile): ClassInfo[] {
-  const out: ClassInfo[] = [];
-  const java = file.language === "java";
-  const types = java ? ["class_declaration", "interface_declaration", "record_declaration", "enum_declaration"] : ["class_declaration", "object_declaration"];
-  for (const n of file.nodesOfType(types)) {
-    const info: ClassInfo = { node: n, name: "", anns: annotationsOf(file, n), supers: [], isInterface: false, methods: [] };
-    let body: SyntaxNode | null | undefined;
-    if (java) {
-      info.name = n.childForFieldName("name")?.text ?? "";
-      info.isInterface = n.type === "interface_declaration";
-      const sc = n.childForFieldName("superclass");
-      if (sc) info.supers.push(...named(sc).map((t) => t.text));
-      for (const k of named(n)) {
-        if (k.type === "super_interfaces" || k.type === "extends_interfaces") {
-          for (const tl of named(k)) info.supers.push(...(tl.type === "type_list" ? named(tl) : [tl]).map((t) => t.text));
-        }
-      }
-      body = n.childForFieldName("body");
-      info.methods = named(body).filter((m) => m.type === "method_declaration");
-    } else {
-      info.name = named(n).find((k) => k.type === "type_identifier")?.text ?? "";
-      info.isInterface = n.children.some((c) => c?.type === "interface");
-      for (const d of named(n).filter((k) => k.type === "delegation_specifier")) {
-        const t = named(d)[0];
-        if (!t) continue;
-        const ut = t.type === "constructor_invocation" ? named(t).find((k) => k.type === "user_type") : t;
-        if (ut) info.supers.push(ut.text);
-      }
-      body = named(n).find((k) => k.type === "class_body" || k.type === "enum_class_body");
-      info.methods = named(body).filter((m) => m.type === "function_declaration");
-    }
-    out.push(info);
-  }
-  return out;
-}
-
-function methodName(file: SitterFile, m: SyntaxNode): string {
-  if (file.language === "java") return m.childForFieldName("name")?.text ?? "";
-  return named(m).find((k) => k.type === "simple_identifier")?.text ?? "";
-}
-
-function isOverride(file: SitterFile, m: SyntaxNode): boolean {
-  if (file.language === "java") return annotationsOf(file, m).some((a) => a.name === "Override");
-  const mods = named(m).find((k) => k.type === "modifiers");
-  return !!mods && named(mods).some((k) => k.type === "member_modifier" && k.text === "override");
-}
-
-interface Step {
-  name: string;
-  node: SyntaxNode;
-  args: SyntaxNode[];
-}
-
-/** Call steps of a fluent chain, innermost first, plus the non-call root expression (if any). */
-function stepsOf(file: SitterFile, n: SyntaxNode): { root: SyntaxNode | null; steps: Step[] } {
-  const steps: Step[] = [];
-  let cur = file.unwrap(n);
-  for (let guard = 0; guard < 100; guard++) {
-    if (file.language === "java" && cur.type === "method_invocation") {
-      steps.unshift({ name: cur.childForFieldName("name")?.text ?? "", node: cur, args: file.call(cur)?.args ?? [] });
-      const obj = cur.childForFieldName("object");
-      if (!obj) return { root: null, steps };
-      cur = file.unwrap(obj);
-      continue;
-    }
-    if (file.language === "kotlin" && cur.type === "call_expression") {
-      const callee = cur.namedChild(0);
-      const args = file.call(cur)?.args ?? [];
-      if (callee?.type === "navigation_expression") {
-        const suf = named(callee).find((c) => c.type === "navigation_suffix");
-        const id = suf ? named(suf).find((c) => c.type === "simple_identifier") : undefined;
-        steps.unshift({ name: id?.text ?? "", node: cur, args });
-        const recv = callee.namedChild(0);
-        if (!recv) return { root: null, steps };
-        cur = file.unwrap(recv);
-        continue;
-      }
-      if (callee?.type === "simple_identifier") steps.unshift({ name: callee.text, node: cur, args });
-      return { root: null, steps };
-    }
-    return { root: cur, steps };
-  }
-  return { root: cur, steps };
-}
-
-function isLambda(n: SyntaxNode): boolean {
-  return n.type === "lambda_expression" || n.type === "lambda_literal" || n.type === "annotated_lambda";
-}
 
 // ------------------------------------------------------------------ extractor
 
@@ -438,8 +201,24 @@ function clientKind(simple: string, outer?: string): Pick<Extra, "client" | "bui
   return {};
 }
 
+/**
+ * Declarations the parser could not read, reported once each because their routes and clients are missing from the
+ * graph: ERROR nodes, and Kotlin declarations that jvm-kotlin.ts could not recover.
+ */
+function lostDeclarations(j: Jvm): void {
+  const { file } = j;
+  const DECL = /\b(?:interface|class|object|record|enum)\s+[A-Z]\w*/;
+  const lost = j.java ? [] : misreadDeclarations(file.root);
+  const broken = file.root.hasError ? file.nodesOfType("ERROR").filter((n) => /@[A-Z]\w*/.test(n.text)) : [];
+  for (const { node, inner } of [...lost, ...broken.map((n) => ({ node: n, inner: n }))]) {
+    const what = DECL.exec(inner.text)?.[0];
+    if (what || node.type === "ERROR") reportGap(j, `${file.language} parser could not read ${what ?? "part of the file"}: routes, clients and messaging declared there are missing`, node, "parser");
+  }
+}
+
 function extractFile(input: LanguageExtractInput): LangFileFacts {
-  const { file, abs, rel, service, ctx, language } = input;
+  const { abs, rel, service, ctx, language } = input;
+  const file = repairKotlin(input.file);
   const java = language === "java";
   const idx: JvmIndex = jvmIndex(ctx);
   const facts: LangFileFacts = {
@@ -458,83 +237,68 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     rpcServers: [],
     rpcCalls: [],
   };
-  const framework = "spring";
 
   // ---------------------------------------------------------------- imports
-  const imports = new Map<string, { module: string; name: string }>();
-  const wildcards: string[] = [];
-  let pkg = "";
-  for (const n of named(file.root)) {
-    if (java && n.type === "package_declaration") pkg = named(n).find((k) => k.type === "scoped_identifier" || k.type === "identifier")?.text ?? "";
-    if (!java && n.type === "package_header") pkg = named(n).find((k) => k.type === "identifier")?.text ?? "";
+  const unit = unitOf(file);
+  const { imports, wildcards, typeInfo } = unit;
+  for (const n of unit.importNodes) {
+    const i = importOf(file, n);
+    if (!i) continue;
+    facts.imports.push(i.wildcard ? { module: i.module, kind: "namespace", importedName: "*", loc: file.loc(n) } : { module: i.module, kind: "named", local: i.local, importedName: i.name, loc: file.loc(n) });
   }
-  const importNodes = java ? named(file.root).filter((n) => n.type === "import_declaration") : file.nodesOfType("import_header");
-  for (const n of importNodes) {
-    const idn = named(n).find((k) => k.type === "scoped_identifier" || k.type === "identifier");
-    if (!idn) continue;
-    const full = idn.text.replace(/\s+/g, "");
-    const wildcard = java ? named(n).some((k) => k.type === "asterisk") : named(n).some((k) => k.type === "wildcard_import");
-    const isStatic = java && n.children.some((c) => c?.type === "static");
-    if (wildcard) {
-      facts.imports.push({ module: full, kind: "namespace", importedName: "*", loc: file.loc(n) });
-      if (!isStatic) wildcards.push(full);
-      continue;
-    }
-    const module = full.slice(0, Math.max(0, full.lastIndexOf(".")));
-    const name = lastSeg(full);
-    const alias = !java ? named(named(n).find((k) => k.type === "import_alias")).find((k) => k.type === "type_identifier" || k.type === "simple_identifier")?.text : undefined;
-    const local = alias ?? name;
-    facts.imports.push({ module, kind: "named", local, importedName: name, loc: file.loc(n) });
-    if (!imports.has(local)) imports.set(local, { module, name });
-  }
-
-  const typeInfo = (text: string): TypeInfo | undefined => {
-    const base = text.replace(/<[\s\S]*$/, "").replace(/\[\s*\]/g, "").replace(/[?\s]/g, "").replace(/^@\w+/, "");
-    if (!base || base === "var" || base === "val") return undefined;
-    const segs = base.split(".");
-    const simple = segs[segs.length - 1];
-    if (segs.length > 1 && /^[a-z]/.test(segs[0])) {
-      const firstUpper = segs.findIndex((s) => /^[A-Z]/.test(s));
-      const module = segs.slice(0, firstUpper < 0 ? -1 : firstUpper).join(".");
-      return { base, simple, outer: segs.length - firstUpper > 1 && firstUpper >= 0 ? segs[firstUpper] : undefined, module };
-    }
-    let outer = segs.length > 1 ? segs[0] : undefined;
-    const head = outer ?? simple;
-    const imp = imports.get(head);
-    let module = imp?.module;
-    if (!module && KNOWN_PKGS[head] && wildcards.includes(KNOWN_PKGS[head])) module = KNOWN_PKGS[head];
-    // aliased imports (Kotlin `import a.B as C`): report the real class name
-    if (imp && outer) outer = imp.name;
-    return { base, simple: imp && !outer ? imp.name : simple, outer, module };
-  };
 
   // ---------------------------------------------------------------- bindings
-  const scope = new Map<string, LangBindingFact>();
-  const extras = new Map<string, Extra>();
+  const scopes = scopesOf(file);
+  /** Imported (and same-package Panache) classes, by local name; a declaration of that name hides them. */
+  const types = new Map<string, LangBindingFact>();
+  const bound = new Map<Decl, LangBindingFact>();
+  const extras = new Map<Decl, Extra>();
   const createdAt = new Map<number, LangCreationFact>();
+  /** Panache entity classes named without an import (same package) are bound on first use. */
+  const bindingOf = (root: string, at: SyntaxNode): LangBindingFact | undefined => {
+    const decl = scopes.lookup(root, at);
+    if (decl) return bound.get(decl);
+    const name = strip(root);
+    const known = types.get(name);
+    if (known || !/^[A-Z]/.test(name) || imports.has(name)) return known;
+    let b = panacheBinding(name, { simple: name, module: undefined });
+    if (!b && !idx.classes.get(name)?.some((c) => c.pkg === unit.pkg)) {
+      // a wildcard-imported class used by name: `DriverManager.getConnection(..)` under `import java.sql.*`
+      const module = typeInfo(name)?.module;
+      if (module) b = { name, module, importedName: name, ctorArgs: [], origin: "import" };
+    }
+    if (b) types.set(name, b);
+    return b;
+  };
+  const extraOf = (root: string, at: SyntaxNode): Extra | undefined => {
+    const decl = scopes.lookup(root, at);
+    return decl && extras.get(decl);
+  };
   const strip = (root: string) => (root.startsWith("this.") ? root.slice(5) : root);
-  const lookup = (root: string) => scope.get(strip(root));
 
-  const addBinding = (b: LangBindingFact) => {
+  const addBinding = (b: LangBindingFact, decl?: Decl) => {
     facts.bindings.push(b);
-    if (!scope.has(b.name)) scope.set(b.name, b);
+    if (!decl) types.set(b.name, types.get(b.name) ?? b);
+    else if (!bound.has(decl)) bound.set(decl, b);
   };
-  const mergeExtra = (name: string, e: Extra) => {
-    const cur = extras.get(name) ?? {};
+  const mergeExtra = (decl: Decl, e: Extra) => {
+    const cur = extras.get(decl) ?? {};
     for (const k of Object.keys(e) as (keyof Extra)[]) if (e[k] !== undefined && cur[k] === undefined) (cur as Record<string, unknown>)[k] = e[k];
-    if (Object.keys(cur).length) extras.set(name, cur);
+    if (Object.keys(cur).length) extras.set(decl, cur);
   };
 
-  for (const [local, imp] of [...imports.entries()]) addBinding({ name: local, module: imp.module, importedName: imp.name, ctorArgs: [], origin: "import" });
-
-  /** binding name -> resource kwargs inherited from an accessor (see ACCESSORS). */
-  const accKw = new Map<string, Record<string, ArgView>>();
+  /** Resource kwargs a variable inherits from an accessor (see ACCESSORS). */
+  const accKw = new Map<Decl, Record<string, ArgView>>();
+  const accOf = (root: string, at: SyntaxNode): Record<string, ArgView> | undefined => {
+    const decl = scopes.lookup(root, at);
+    return decl && accKw.get(decl);
+  };
 
   /** Single-arg builder setters of `X.builder().a(1).build()` / `b -> b.a(1)` lambdas, then nested builders (first wins). */
   const collectSetters = (a: SyntaxNode, into: Record<string, ArgView>, depth = 0) => {
     let u = file.unwrap(a);
     if (depth > 0 && (u.type === "identifier" || u.type === "simple_identifier")) {
-      const init = file.constNode(u.text);
+      const init = valueOf(file, u.text, u);
       if (init) u = file.unwrap(init);
     }
     let setters: Step[] = [];
@@ -542,9 +306,10 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
       const outer = file.nodesOfType(java ? "method_invocation" : "call_expression", u)[0];
       if (outer) setters = stepsOf(file, outer).steps;
     } else if (file.isCall(u)) {
-      const st = stepsOf(file, u).steps;
-      const bi = st.findIndex((s) => s.name === "builder");
-      if (bi >= 0) setters = st.slice(bi + 1);
+      const { root, steps: st } = stepsOf(file, u);
+      const bi = st.findIndex((s) => s.name === "builder" || (s.name === "of" && s.args.length === 1 && isLambda(file.unwrap(s.args[0]))));
+      if (bi >= 0) setters = st[bi].name === "of" ? st.slice(bi, bi + 1) : st.slice(bi + 1);
+      else if (root?.type === "object_creation_expression" && /\.Builder$/.test(root.childForFieldName("type")?.text ?? "")) setters = st;
       else if (depth > 0) {
         // nested collection of builders: `entries(List.of(Entry.builder()..build()))`
         for (const e of elements(file, u)) if (e.id !== u.id) collectSetters(e, into, depth + 1);
@@ -553,7 +318,7 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     const nested: SyntaxNode[] = [];
     for (const s of setters) {
       if (s.args.length !== 1 || s.name === "build") continue;
-      if (!(s.name in into)) into[s.name] = file.view(s.args[0]);
+      if (!(s.name in into) && !isLambda(file.unwrap(s.args[0]))) into[s.name] = file.view(s.args[0]);
       nested.push(s.args[0]);
     }
     if (depth < 3) for (const n of nested) collectSetters(n, into, depth + 1);
@@ -604,23 +369,50 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     return cr;
   };
 
-  const repoBinding = (name: string, ti: TypeInfo): LangBindingFact | undefined => {
-    const repo = idx.repos.get(ti.simple);
-    if (!repo) return undefined;
-    if (MONGO_REPO_BASES.has(repo.base)) {
-      const doc = idx.documents.get(repo.entity);
-      const coll = doc?.table ?? repo.entity[0].toLowerCase() + repo.entity.slice(1);
-      return { name, module: "org.springframework.data.mongodb.repository", importedName: repo.base, ctorName: repo.base, ctorArgs: [new LiteralView(coll, doc ? [] : [`document ${repo.entity} has no @Document in scan`])], origin: "inject" };
-    }
-    const ent = idx.entities.get(repo.entity);
-    const table = ent?.table ?? repo.entity.toLowerCase();
-    const module = repo.base.startsWith("Jpa") ? "org.springframework.data.jpa.repository" : "org.springframework.data.repository";
-    return { name, module, importedName: repo.base, ctorName: repo.base, ctorArgs: [new LiteralView(table, ent ? [] : [`entity ${repo.entity} has no @Entity in scan`])], origin: "inject" };
+  /** Declaration behind a type name used in this file. */
+  const declared = <T extends { pkg: string; service: string }>(m: Map<string, T[]>, simple: string, module: string | undefined): T | undefined =>
+    pick(m.get(simple), service, module ?? unit.pkg);
+  /** Table / collection of an entity class; a name derived from the class carries a note (=> inferred). */
+  const tableView = (kind: "entities" | "documents", simple: string): ArgView => {
+    const found = kind === "entities" ? findClass(unit, simple) : undefined;
+    const table = found && entityTable(found.unit, found.cls);
+    if (table) return table;
+    const e = declared(idx[kind], simple, imports.get(simple)?.module);
+    if (!e) return new LiteralView(kind === "entities" ? simple.toLowerCase() : simple[0].toLowerCase() + simple.slice(1), [`${kind === "entities" ? "entity" : "document"} ${simple} has no ${kind === "entities" ? "@Entity" : "@Document"} in scan`]);
+    if (e.constant) return new LiteralView(e.table, [`const ${e.constant}`]);
+    return new LiteralView(e.table, e.explicit ? [] : [`${kind === "entities" ? "table" : "collection"} name derived from class ${simple}`]);
   };
 
+  const repoBinding = (name: string, ti: Pick<TypeInfo, "simple" | "module">): LangBindingFact | undefined => {
+    const repo = declared(idx.repos, ti.simple, ti.module);
+    if (!repo) return undefined;
+    const docs = MONGO_REPO_BASES.has(repo.base) || ELASTIC_REPO_BASES.has(repo.base) || repo.base === "PanacheMongoRepository";
+    const module = repo.base.startsWith("Panache")
+      ? "io.quarkus.panache"
+      : MONGO_REPO_BASES.has(repo.base)
+        ? "org.springframework.data.mongodb.repository"
+        : ELASTIC_REPO_BASES.has(repo.base)
+          ? "org.springframework.data.elasticsearch.repository"
+          : repo.base.startsWith("Jpa")
+            ? "org.springframework.data.jpa.repository"
+            : "org.springframework.data.repository";
+    return { name, module, importedName: repo.base, ctorName: repo.base, ctorArgs: [tableView(docs ? "documents" : "entities", repo.entity)], origin: "inject" };
+  };
+
+  /** Panache active record: the entity class itself (`Order.find(..)`) or a variable of that type (`order.persist()`). */
+  const panacheBinding = (name: string, ti: Pick<TypeInfo, "simple" | "module">): LangBindingFact | undefined => {
+    const c = declared(idx.classes, ti.simple, ti.module);
+    const kind = c && (c.pkg === (ti.module ?? unit.pkg) || unit.wildcards.includes(c.pkg)) ? idx.panache.get(c) : undefined;
+    if (!kind) return undefined;
+    const base = kind === "mongo" ? "PanacheMongoEntity" : "PanacheEntity";
+    return { name, module: "io.quarkus.panache", importedName: base, ctorName: base, ctorArgs: [tableView(kind === "mongo" ? "documents" : "entities", ti.simple)], origin: "inject" };
+  };
+
+  for (const [local, imp] of [...imports.entries()]) addBinding(panacheBinding(local, { simple: imp.name, module: imp.module }) ?? { name: local, module: imp.module, importedName: imp.name, ctorArgs: [], origin: "import" });
+
   /** gRPC service short name from `XGrpc.newBlockingStub(..)` / `XGrpcKt.XCoroutineStub(..)` chains. */
-  const grpcChain = (rootName: string, path: string[]): { svc: string; rest: string[] } | undefined => {
-    const ex = extras.get(strip(rootName));
+  const grpcChain = (rootName: string, path: string[], at: SyntaxNode): { svc: string; rest: string[] } | undefined => {
+    const ex = extraOf(rootName, at);
     if (ex?.grpc) return { svc: ex.grpc, rest: path };
     const m = /^(\w+?)Grpc(Kt)?$/.exec(rootName);
     if (!m || !path.length) return undefined;
@@ -659,12 +451,15 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
   };
 
   /** Binding + extras implied by an initializer / assigned expression. */
-  const fromExpr = (name: string, init: SyntaxNode): { b?: LangBindingFact; extra: Extra } => {
-    const u = file.unwrap(init);
+  const fromExpr = (name: string, init: SyntaxNode, decl: Decl | undefined): { b?: LangBindingFact; extra: Extra } => {
+    let u = file.unwrap(init);
+    // Kotlin `HttpClient(CIO) { .. }`: the trailing lambda wraps the constructor call
+    if (!java && u.type === "call_expression" && u.namedChild(0)?.type === "call_expression") u = u.namedChild(0)!;
     const extra: Extra = {};
     const cr = creationFor(u);
     if (cr) {
-      const b: LangBindingFact = { name, module: cr.module, importedName: cr.importedName, ctorName: cr.ctorName, ctorArgs: cr.args, ...(cr.kwargs ? { ctorKwargs: cr.kwargs } : {}), origin: "new" };
+      const sqlType = jdbcType({ simple: cr.importedName, module: cr.module });
+      const b: LangBindingFact = { name, module: sqlType?.module ?? cr.module, importedName: cr.importedName, ctorName: sqlType?.ctorName ?? cr.ctorName, ctorArgs: cr.args, ...(cr.kwargs ? { ctorKwargs: cr.kwargs } : {}), origin: "new" };
       cr.binding = b;
       Object.assign(extra, clientKind(cr.ctorName ?? ""));
       return { b, extra };
@@ -675,15 +470,22 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
       bc.binding = b;
       return { b, extra };
     }
+    // `dataSource.getConnection()` / Kotlin `dataSource.connection`
+    const conn = file.chain(u);
+    if (conn && (jdbcChain(unit, conn.root, conn.path, bindingOf(conn.root, u), u) ?? implicitJdbc(unit, bindingOf, conn.root, conn.path, u))) return { b: connectionBinding(name), extra };
     if (!file.isCall(u)) return { extra };
     const c = file.call(u);
     if (!c?.chain) return { extra };
+    if ((c.isNew || /^[A-Z]/.test(c.chain.root)) && !c.chain.path.length) {
+      const pb = panacheBinding(name, { simple: c.chain.root, module: undefined });
+      if (pb) return { b: pb, extra };
+    }
     const { steps } = stepsOf(file, u);
     const rootName = strip(c.chain.root);
-    const rootB = scope.get(rootName);
-    const rootX = extras.get(rootName);
+    const rootB = bindingOf(c.chain.root, u);
+    const rootX = extraOf(c.chain.root, u);
     // gRPC stubs
-    const g = grpcChain(c.chain.root, c.chain.path);
+    const g = grpcChain(c.chain.root, c.chain.path, u);
     if (g && g.rest.every((s) => /^with[A-Z]/.test(s))) extra.grpc = g.svc;
     // HTTP clients / builders
     const builds = c.chain.path[c.chain.path.length - 1] === "build";
@@ -716,28 +518,38 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     // resource accessors (`db.getCollection("users")`): the derived binding carries the resource name
     const lastStep = steps[steps.length - 1];
     const acc = lastStep ? ACCESSORS[lastStep.name] : undefined;
-    const inherited = accKw.get(rootName);
+    const inherited = accOf(c.chain.root, u);
     if (acc && acc.module.test(rootB.module) && lastStep.args[0]) {
-      if (!accKw.has(name)) accKw.set(name, { ...inherited, [acc.kw]: file.view(lastStep.args[0]) });
+      if (decl && !accKw.has(decl)) accKw.set(decl, { ...inherited, [acc.kw]: file.view(lastStep.args[0]) });
       return { b: { ...rootB, name, ctorName: acc.ctor, importedName: acc.ctor, ctorArgs: lastStep.args.map((a) => file.view(a)), origin: "derived" }, extra };
     }
-    if (inherited && !accKw.has(name)) accKw.set(name, inherited);
+    if (inherited && decl && !accKw.has(decl)) accKw.set(decl, inherited);
     return { b: { ...rootB, name, origin: "derived" }, extra };
   };
 
-  const bindDecl = (name: string, typeNode: SyntaxNode | null | undefined, init: SyntaxNode | null | undefined, anns: Ann[]) => {
-    if (!name) return;
+  /** `x = <expr>` / `this.x = <expr>`: binds the variable or field when its declaration did not. */
+  const bindAssigned = (target: string, value: SyntaxNode) => {
+    const decl = scopes.lookup(target, value);
+    if (!decl) return;
+    const res = fromExpr(decl.name, value, decl);
+    if (res.b && !bound.has(decl)) addBinding(res.b, decl);
+    mergeExtra(decl, res.extra);
+  };
+
+  const bindDecl = (name: string, typeNode: SyntaxNode | null | undefined, init: SyntaxNode | null | undefined, anns: Ann[], at: SyntaxNode) => {
+    const decl = name ? scopes.declared(name, at) : undefined;
+    if (!decl) return;
     const value = anns.find((a) => a.name === "Value");
-    if (value) {
-      const v = value.positional[0] ?? value.named.get("value");
-      if (v) {
-        let vf = valueFields.get(file);
-        if (!vf) valueFields.set(file, (vf = new Map()));
-        if (!vf.has(name)) vf.set(name, v);
-      }
+    const v = value && (value.positional[0] ?? value.named.get("value"));
+    if (v) injectValue(decl, { node: v });
+    const cfg = anns.find((a) => unit.is(a, "ConfigProperty", /^org\.eclipse\.microprofile\.config/));
+    if (cfg) {
+      // without a name the key is <fully qualified class>.<field>
+      const owner = enclosingClass(unit, at);
+      injectValue(decl, { key: cfg.named.get("name") ?? [unit.pkg, owner?.name, name].filter(Boolean).join("."), dflt: cfg.named.get("defaultValue") });
     }
     const ti = typeNode ? typeInfo(typeNode.text) : undefined;
-    let b: LangBindingFact | undefined = ti ? repoBinding(name, ti) : undefined;
+    let b: LangBindingFact | undefined = ti ? (repoBinding(name, ti) ?? panacheBinding(name, ti)) : undefined;
     const extra: Extra = {};
     if (ti) {
       Object.assign(extra, clientKind(ti.simple, ti.outer));
@@ -745,35 +557,57 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
       if (g) extra.grpc = g;
     }
     if (!b && init) {
-      const r = fromExpr(name, init);
+      const r = fromExpr(name, init, decl);
       b = r.b;
       for (const k of Object.keys(r.extra) as (keyof Extra)[]) if (extra[k] === undefined) (extra as Record<string, unknown>)[k] = r.extra[k];
       if (b && b.origin === "derived" && ti?.module) b = { ...b, module: ti.module, importedName: ti.simple, ctorName: ti.simple };
     }
     if (!b && ti?.module) b = { name, module: ti.module, importedName: ti.simple, ctorName: ti.simple, ctorArgs: [], origin: "inject" };
-    if (b) addBinding(b);
-    mergeExtra(name, extra);
+    const sqlType = ti && b && jdbcType(ti);
+    if (sqlType) b = { ...b!, ...sqlType };
+    if (b) addBinding(b, decl);
+    mergeExtra(decl, extra);
+  };
+
+  /** Lambda parameters whose type follows from the call: JDBC callbacks, Kotlin `resource.use { r -> .. }` / `{ it.. }`. */
+  const bindLambda = (lambda: SyntaxNode) => {
+    const p = java ? lambda.childForFieldName("parameters") : named(lambda).find((k) => k.type === "lambda_parameters");
+    const first = p?.type === "identifier" ? p : named(p)[0];
+    const name = first ? (first.type === "identifier" ? first.text : named(first).find((k) => k.type === "simple_identifier")?.text) : java ? undefined : "it";
+    const decl = name ? scopes.declared(name, first ?? lambda) : undefined;
+    if (!decl || decl.type) return;
+    let b = callbackBinding({ unit, file, binding: bindingOf }, lambda, decl.name);
+    const call = java ? undefined : trailingLambdaCall(lambda);
+    const receiver = call && /\.(?:use|let|also)$/.test(call.text) ? call.namedChild(0) : undefined;
+    if (!b && receiver) {
+      const r = fromExpr(decl.name, receiver, decl).b ?? (receiver.type === "simple_identifier" ? bindingOf(receiver.text, receiver) : undefined);
+      // `let` / `also` are applied to any value: followed for JDBC objects only
+      if (r && (/\.use$/.test(call!.text) || r.module === "java.sql")) b = { ...r, name: decl.name };
+    }
+    if (b) addBinding(b, decl);
+  };
+  /** Callee of the call a Kotlin trailing lambda belongs to: `a.use` in `a.use { .. }`. */
+  const trailingLambdaCall = (lambda: SyntaxNode): SyntaxNode | undefined => {
+    const suffix = lambda.parent?.type === "annotated_lambda" ? lambda.parent.parent : undefined;
+    const callee = suffix?.type === "call_suffix" ? suffix.parent?.namedChild(0) : undefined;
+    return callee?.type === "navigation_expression" ? callee : undefined;
   };
 
   // pass 1: declarations, assignments, creations (document order)
   file.walk((n) => {
     const t = n.type;
+    if (t === "lambda_expression" || t === "lambda_literal") bindLambda(n);
     if (java) {
       if (t === "field_declaration" || t === "local_variable_declaration" || t === "constant_declaration") {
         const anns = annotationsOf(file, n);
-        for (const d of n.childrenForFieldName("declarator")) if (d) bindDecl(d.childForFieldName("name")?.text ?? "", n.childForFieldName("type"), d.childForFieldName("value"), anns);
+        for (const d of n.childrenForFieldName("declarator")) if (d) bindDecl(d.childForFieldName("name")?.text ?? "", n.childForFieldName("type"), d.childForFieldName("value"), anns, d);
       } else if (t === "formal_parameter" || t === "resource") {
-        bindDecl(n.childForFieldName("name")?.text ?? "", n.childForFieldName("type"), n.childForFieldName("value"), annotationsOf(file, n));
+        bindDecl(n.childForFieldName("name")?.text ?? "", n.childForFieldName("type"), n.childForFieldName("value"), annotationsOf(file, n), n);
       } else if (t === "assignment_expression") {
         const l = n.childForFieldName("left");
         const r = n.childForFieldName("right");
         const ch = l ? file.chain(l) : undefined;
-        if (r && ch && !ch.path.length) {
-          const name = strip(ch.root);
-          const res = fromExpr(name, r);
-          if (res.b && !scope.has(name)) addBinding(res.b);
-          mergeExtra(name, res.extra);
-        }
+        if (r && ch && !ch.path.length) bindAssigned(ch.root, r);
       } else if (t === "object_creation_expression") creationFor(n);
       else if (t === "method_invocation") builderCreation(n);
     } else {
@@ -782,27 +616,15 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
         const id = kids.find((k) => k.type === "simple_identifier");
         const ty = kids.find((k) => k.type === "user_type" || k.type === "nullable_type");
         const init = t === "class_parameter" && ty ? kids[kids.indexOf(ty) + 1] : undefined;
-        bindDecl(id?.text ?? "", ty, init, annotationsOf(file, n));
+        bindDecl(id?.text ?? "", ty, init, annotationsOf(file, n), n);
       } else if (t === "property_declaration") {
-        const kids = named(n);
-        const vi = kids.findIndex((k) => k.type === "variable_declaration");
-        if (vi >= 0) {
-          const vd = named(kids[vi]);
-          const id = vd.find((k) => k.type === "simple_identifier");
-          const ty = vd.find((k) => k.type === "user_type" || k.type === "nullable_type");
-          const init = kids.slice(vi + 1).find((k) => !/^(?:type_constraints|getter|setter|property_delegate|modifiers)$/.test(k.type));
-          bindDecl(id?.text ?? "", ty, init, annotationsOf(file, n));
-        }
+        const p = kotlinProperty(n);
+        if (p) bindDecl(p.name, p.type, p.init, annotationsOf(file, n), n);
       } else if (t === "assignment") {
         const kids = named(n);
         const l = kids.find((k) => k.type === "directly_assignable_expression");
         const r = kids[kids.length - 1];
-        const lt = l?.text.replace(/^this\./, "");
-        if (l && r && r.id !== l.id && lt && /^\w+$/.test(lt)) {
-          const res = fromExpr(lt, r);
-          if (res.b && !scope.has(lt)) addBinding(res.b);
-          mergeExtra(lt, res.extra);
-        }
+        if (l && r && r.id !== l.id && /^(?:this\.)?\w+$/.test(l.text)) bindAssigned(l.text, r);
       } else if (t === "call_expression") {
         creationFor(n);
         builderCreation(n);
@@ -811,71 +633,10 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
   });
 
   // ---------------------------------------------------------------- helpers for semantic facts
-  const merge = (out: Resolved, r: Resolved) => {
-    out.text += r.text;
-    out.notes.push(...r.notes);
-    out.problems.push(...r.problems);
-    out.evidence!.push(...(r.evidence ?? []));
-  };
+  const j: Jvm = { unit, file, ctx, service, java, facts, binding: bindingOf };
 
-  const joinPaths = (parts: (SyntaxNode | null)[]): Resolved => {
-    const out: Resolved = { text: "", notes: [], problems: [], evidence: [] };
-    for (const p of parts) {
-      if (!p) continue;
-      const r = file.resolve(p);
-      if (!r.text) {
-        merge(out, r);
-        continue;
-      }
-      if (out.text && !out.text.endsWith("/") && !r.text.startsWith("/")) out.text += "/";
-      if (out.text.endsWith("/") && r.text.startsWith("/")) out.text = out.text.slice(0, -1);
-      merge(out, r);
-    }
-    if (!out.text) out.text = "/";
-    return out;
-  };
-
-  const topicFact = (r: Resolved, exprText: string, system: string, loc: ReturnType<SitterFile["loc"]>, fw: string, last = false): ProducerFact => {
-    let text = r.text.trim();
-    if (last && text) text = text.slice(Math.max(text.lastIndexOf("/"), text.lastIndexOf(":")) + 1);
-    if (r.problems.length || !text || text.includes("${")) {
-      const why = [...new Set(r.problems)];
-      return { system, topic: null, confidence: "dynamic", reason: `${system} topic not statically resolvable: ${exprText.slice(0, 80)}${why.length ? " (" + why.join("; ") + ")" : ""}`, loc, framework: fw };
-    }
-    const conf: Confidence = r.notes.length ? "inferred" : "exact";
-    const ev = r.evidence && r.evidence.length ? r.evidence : undefined;
-    return { system, topic: text, confidence: conf, ...(r.notes.length ? { reason: r.notes.join("; ") } : {}), ...(ev ? { evidence: ev } : {}), loc, framework: fw };
-  };
-
-  const resolveUrl = (base: SyntaxNode | undefined, url: SyntaxNode | undefined, prefix?: Resolved): Resolved => {
-    const out: Resolved = { text: "", notes: [], problems: [], evidence: [] };
-    const ur = url ? file.resolve(url) : { text: "", notes: [], problems: [], evidence: [] };
-    if (base && !/^[a-z][a-z0-9+.-]*:\/\//i.test(ur.text)) {
-      merge(out, file.resolve(base));
-      if (prefix) {
-        if (out.text.endsWith("/") && prefix.text.startsWith("/")) out.text = out.text.slice(0, -1);
-        merge(out, prefix);
-      }
-      if (ur.text && !out.text.endsWith("/") && !ur.text.startsWith("/")) out.text += "/";
-      if (out.text.endsWith("/") && ur.text.startsWith("/")) out.text = out.text.slice(0, -1);
-    } else if (prefix) merge(out, prefix);
-    merge(out, ur);
-    return out;
-  };
-
-  const pushHttp = (method: string, r: Resolved, exprText: string, n: SyntaxNode, fw: string, extraReason?: string) => {
-    const t = toHttpTarget(r, exprText);
-    const reasons = extraReason ? [...t.reasons, extraReason] : t.reasons;
-    facts.httpCalls.push({
-      method,
-      path: t.path,
-      confidence: t.confidence,
-      reason: reasons.join("; ") || undefined,
-      ...(r.evidence && r.evidence.length ? { evidence: [...r.evidence] } : {}),
-      loc: file.loc(n),
-      framework: fw,
-    });
-  };
+  const resolveUrl = (base: SyntaxNode | undefined, url: SyntaxNode | undefined, prefix?: Resolved): Resolved => urlOf(base && file.resolve(base), url ? file.resolve(url) : emptyResolved(), prefix);
+  const pushHttp = (method: string, r: Resolved, exprText: string, n: SyntaxNode, fw: string) => httpCall(j, method, r, exprText, n, fw);
 
   const protoFor = (short: string): { fqn: string; rpcs?: Set<string>; reason?: string } => {
     const cands = idx.protos.get(short) ?? [];
@@ -900,8 +661,12 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
       facts[dir].push({ system, topic: null, confidence: "dynamic", reason: why, loc, framework: fw });
       return;
     }
-    if ("resolveString" in node) facts[dir].push(topicFact(node.resolveString(ctx), node.text, system, loc, fw));
-    else facts[dir].push(topicFact(file.resolve(node), node.text, system, loc, fw));
+    for (const r of valuesOf(node)) facts[dir].push(topicFact(r, node.text, system, loc, fw));
+  };
+  /** Every value a branch may give a name argument. */
+  const valuesOf = (v: SyntaxNode | ArgView): Resolved[] => {
+    const n = "resolveString" in v ? viewNode(v) : v;
+    return n ? resolveAll(file, n) : [(v as ArgView).resolveString(ctx)];
   };
   const isStr = (a: SyntaxNode | undefined) => !!a && !isLambda(file.unwrap(a)) && file.unwrap(a).type !== "method_reference" && file.view(a).isStringLike();
   const resolvesEmpty = (a: SyntaxNode) => {
@@ -913,7 +678,7 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
   const ctorNameArg = (a: SyntaxNode, types: RegExp, factories: RegExp): SyntaxNode[] | undefined => {
     let u = file.unwrap(a);
     if (u.type === "identifier" || u.type === "simple_identifier") {
-      const init = file.constNode(u.text);
+      const init = valueOf(file, u.text, u);
       if (init) u = file.unwrap(init);
     }
     if (!file.isCall(u)) return undefined;
@@ -1033,15 +798,82 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     }
   };
 
+  /** Unqualified `find(..)` / `persist(..)` inside a Panache entity or repository class (inherited methods). */
+  const inheritedPanache = (name: string, path: string[], at: SyntaxNode): LangBindingFact | undefined => {
+    if (path.length || !PANACHE_INHERITED.test(name)) return undefined;
+    const cls = enclosingClass(unit, at);
+    if (!cls || cls.methods.some((m) => methodName(file, m) === name)) return undefined;
+    const here = { simple: cls.name, module: unit.pkg };
+    const b = panacheBinding(name, here) ?? repoBinding(name, here);
+    return b?.module === "io.quarkus.panache" ? { ...b, origin: "class" } : undefined;
+  };
+
+  /** Java `new T(..).a().b()`, which has no named root: a chain rooted at T for the types used that way. */
+  const newChain = (n: SyntaxNode) => {
+    const { root, steps } = stepsOf(file, n);
+    const type = root?.type === "object_creation_expression" ? root.childForFieldName("type") : null;
+    return type && steps.length && CHAINED_CREATIONS.has(type.text) && types.has(type.text) ? { root: type.text, rootNode: type, path: steps.map((s) => s.name) } : undefined;
+  };
+
+  /** Extra kwargs for SDKs whose resource name sits in a request object or an overload-dependent position. */
+  const requestKw = (b: LangBindingFact, path: string[], args: SyntaxNode[], n: SyntaxNode, kw: Record<string, ArgView>) => {
+    const target = (a: SyntaxNode) => {
+      const u = file.unwrap(a);
+      return u.type === "identifier" || u.type === "simple_identifier" ? file.unwrap(valueOf(file, u.text, n) ?? u) : u;
+    };
+    if (/^org\.elasticsearch\.client/.test(b.module) && args[0]) {
+      // RestHighLevelClient: new SearchRequest("products") / new IndexRequest("products")
+      const req = target(args[0]);
+      const nw = file.view(stepsOf(file, req).root ?? req).asNew();
+      if (nw && /Request$/.test(nw.name) && nw.args[0]?.isStringLike()) kw.index = nw.args[0];
+    } else if (/^co\.elastic\.clients/.test(b.module) && args[0] && !("index" in kw)) collectSetters(target(args[0]), kw);
+    else if (/^org\.springframework\.jdbc\.core\.simple/.test(b.module)) {
+      // the whole chain: withSchemaName / withCatalogName may follow withProcedureName
+      const parent = java ? n.parent?.type === "method_invocation" && n.parent.childForFieldName("object")?.id === n.id : n.parent?.type === "navigation_expression";
+      if (parent) return;
+      const { steps } = stepsOf(file, n);
+      const arg = (re: RegExp) => steps.find((s) => re.test(s.name))?.args[0];
+      const proc = arg(/^with(?:Procedure|Function)Name$/);
+      const parts = [arg(/^withSchemaName$/), arg(/^withCatalogName$/), proc].filter((x): x is SyntaxNode => !!x);
+      if (proc) kw.procedure = new ResolvedView(() => dotted(parts.map((x) => file.resolve(x))), parts.map((x) => x.text).join(" + "));
+    }
+  };
+
+  /** SQL chosen by a branch: every value the argument can have, when all of them are known. */
+  const branchValues = (arg: SyntaxNode): { view: ArgView; loc: ReturnType<SitterFile["loc"]> }[] | undefined => {
+    const u = file.unwrap(arg);
+    if (!/^(?:identifier|simple_identifier|ternary_expression|if_expression|when_expression|switch_expression)$/.test(u.type)) return undefined;
+    const alts = alternatives(file, u);
+    if (!alts?.length || (alts.length === 1 && !file.resolve(u).problems.length)) return undefined;
+    const values = alts.map((a) => ({ a, r: file.resolve(a) }));
+    if (values.some(({ r }) => r.problems.length)) return undefined;
+    const note = alts.length > 1 ? `one of ${alts.length} branch values of ${u.text.replace(/\s+/g, " ").slice(0, 60)}` : `const ${u.text}`;
+    return values.map(({ a, r }) => ({ view: new ResolvedView(() => ({ ...r, notes: [note, ...r.notes] }), a.text), loc: file.loc(alts.length > 1 ? a : arg) }));
+  };
+
+  /** The same for a queue, topic or subject name passed to a client the rules match; an unknown value stays dynamic. */
+  const nameBranches = (kwargs: Record<string, ArgView>): { kwargs: Record<string, ArgView>; loc: ReturnType<SitterFile["loc"]> }[] | undefined => {
+    for (const k of NAME_KWARGS) {
+      const node = k in kwargs ? viewNode(kwargs[k]) : undefined;
+      const values = node ? possibleValues(file, node) : [];
+      if (values.length < 2) continue;
+      return values.map((v) => ({ kwargs: { ...kwargs, [k]: new ResolvedView(() => ({ ...file.resolve(v.node), notes: [v.note!, ...file.resolve(v.node).notes] }), v.node.text) }, loc: file.loc(v.node) }));
+    }
+    return undefined;
+  };
+
   // ---------------------------------------------------------------- pass 2: calls
   file.walk((n) => {
     if (!file.isCall(n)) return;
     const c = file.call(n);
+    if (c && !c.chain && java) c.chain = newChain(n);
     if (!c?.chain) return;
     const rootName = strip(c.chain.root);
-    const b = scope.get(rootName);
-    const ex = extras.get(rootName);
-    const path = c.chain.path;
+    const rootB = bindingOf(c.chain.root, n) ?? inheritedPanache(rootName, c.chain.path, n);
+    const jdbc = jdbcChain(unit, c.chain.root, c.chain.path, rootB, n) ?? (rootB ? undefined : implicitJdbc(unit, bindingOf, c.chain.root, c.chain.path, n));
+    const b = jdbc?.b ?? rootB;
+    const ex = extraOf(c.chain.root, n);
+    const path = jdbc?.path ?? (b?.origin === "class" && !c.chain.path.length ? [rootName] : c.chain.path);
 
     // rule-matcher call fact (+ builder setters as kwargs)
     if (b) {
@@ -1053,7 +885,7 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
         const acc = ACCESSORS[s.name];
         if (acc && acc.module.test(b.module) && s.args[0] && !(acc.kw in kw)) kw[acc.kw] = file.view(s.args[0]);
       }
-      for (const [k, v] of Object.entries(accKw.get(rootName) ?? {})) if (!(k in kw)) kw[k] = v;
+      for (const [k, v] of Object.entries(accOf(c.chain.root, n) ?? {})) if (!(k in kw)) kw[k] = v;
       // MongoTemplate: explicit collection name (last string argument) or the entity class's @Document collection
       if (b.ctorName && MONGO_TEMPLATES.has(b.ctorName) && path.length === 1 && !("collection" in kw)) {
         const lastArg = c.args[c.args.length - 1];
@@ -1062,14 +894,18 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
         if (c.args.length >= 2 && lastArg && !isClassLiteral(lastArg.text) && file.view(lastArg).isStringLike()) kw.collection = file.view(lastArg);
         else if (strLit) kw.collection = file.view(strLit);
         else if (cls) {
-          const ent = cls.text.trim().replace(/(?:\.class|::class(?:\.java)?)$/, "");
-          const simple = lastSeg(ent);
-          const doc = idx.documents.get(simple);
-          kw.collection = new LiteralView(doc?.table ?? simple[0].toLowerCase() + simple.slice(1), doc ? [] : [`document ${simple} has no @Document in scan`]);
+          kw.collection = tableView("documents", lastSeg(classLiteral(cls) ?? cls.text));
         }
       }
+      requestKw(b, path, c.args, n, kw);
       const kwargs = Object.keys(kw).length ? kw : undefined;
-      facts.calls.push({ root: c.chain.root, binding: b, calleePath: path, args: c.args.map((a) => file.view(a)), ...(kwargs ? { kwargs } : {}), isNew: c.isNew, loc: file.loc(n) });
+      const call = { root: c.chain.root, binding: b, calleePath: path, args: c.args.map((a) => file.view(a)), ...(kwargs ? { kwargs } : {}), isNew: c.isNew, loc: file.loc(n) };
+      const branches = SQL_MODULE.test(b.module) && c.args[0] ? branchValues(c.args[0]) : undefined;
+      // one call per value, located at the value: matches are unique per rule and position
+      const chosen = kwargs && branches === undefined ? nameBranches(kwargs) : undefined;
+      if (branches) for (const v of branches) facts.calls.push({ ...call, args: [v.view, ...call.args.slice(1)], loc: v.loc });
+      else if (chosen) for (const v of chosen) facts.calls.push({ ...call, kwargs: v.kwargs, loc: v.loc });
+      else facts.calls.push(call);
     }
 
     const method = path[path.length - 1] ?? "";
@@ -1080,15 +916,15 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
         const v = file.view(c.args[0]);
         const nw = v.asNew();
         const fw = KAFKA_TEMPLATES.has(b.ctorName) ? "spring-kafka" : "kafka-clients";
-        if (nw && nw.name === "ProducerRecord" && nw.args[0]) facts.producers.push(topicFact(nw.args[0].resolveString(ctx), nw.args[0].text, "kafka", file.loc(n), fw));
-        else if (!nw && KAFKA_TEMPLATES.has(b.ctorName) && v.isStringLike()) facts.producers.push(topicFact(file.resolve(c.args[0]), c.args[0].text, "kafka", file.loc(n), fw));
+        if (nw && nw.name === "ProducerRecord" && nw.args[0]) for (const r of valuesOf(nw.args[0])) facts.producers.push(topicFact(r, nw.args[0].text, "kafka", file.loc(n), fw));
+        else if (!nw && KAFKA_TEMPLATES.has(b.ctorName) && v.isStringLike()) for (const r of valuesOf(c.args[0])) facts.producers.push(topicFact(r, c.args[0].text, "kafka", file.loc(n), fw));
         else if (KAFKA_TEMPLATES.has(b.ctorName) || nw) facts.producers.push({ system: "kafka", topic: null, confidence: "dynamic", reason: `kafka topic not statically resolvable: ${c.args[0].text.slice(0, 80)}`, loc: file.loc(n), framework: fw });
       } else if (KAFKA_CONSUMERS.has(b.ctorName) && method === "subscribe" && c.args[0]) {
         const els = elements(file, c.args[0]);
         const single = els.length === 1 && els[0].id === file.unwrap(c.args[0]).id;
         if (single && !file.view(els[0]).isStringLike()) {
           facts.consumers.push({ system: "kafka", topic: null, confidence: "dynamic", reason: `kafka topics not statically resolvable: ${c.args[0].text.slice(0, 80)}`, loc: file.loc(n), framework: "kafka-clients" });
-        } else for (const e of els) facts.consumers.push(topicFact(file.resolve(e), e.text, "kafka", file.loc(n), "kafka-clients"));
+        } else for (const e of els) for (const r of valuesOf(e)) facts.consumers.push(topicFact(r, e.text, "kafka", file.loc(n), "kafka-clients"));
       }
     }
 
@@ -1097,16 +933,9 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     // RestTemplate
     const kind = ex?.client;
     if (kind === "resttemplate" && path.length === 1 && method in REST_TEMPLATE && c.args[0]) {
-      let verb = REST_TEMPLATE[method];
-      let why: string | undefined;
-      if (!verb) {
-        verb = c.args[1] ? enumName(file.unwrap(c.args[1])).toUpperCase() : "ANY";
-        if (!/^[A-Z]+$/.test(verb)) {
-          why = `HTTP method not statically resolvable: ${c.args[1]?.text.slice(0, 40)}`;
-          verb = "ANY";
-        }
-      }
-      pushHttp(verb, resolveUrl(ex?.base, c.args[0]), c.args[0].text, n, "resttemplate", why);
+      const fixed = REST_TEMPLATE[method];
+      const url = resolveUrl(ex?.base, c.args[0]);
+      for (const m of fixed ? [{ method: fixed }] : c.args[1] ? httpMethods(unit, c.args[1]) : ANY_METHOD) pushHttp(m.method, withMethod(url, m), c.args[0].text, n, "resttemplate");
     }
 
     // WebClient / RestClient: <client>.get().uri(...)
@@ -1117,15 +946,7 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
       const inline = rootName === "WebClient" || rootName === "RestClient";
       const k = kind === "webclient" || kind === "restclient" ? kind : inline ? (rootName === "WebClient" ? "webclient" : "restclient") : undefined;
       if (k && verbStep && (WEB_VERBS.has(verbStep.name) || verbStep.name === "method")) {
-        let verb = verbStep.name.toUpperCase();
-        let why: string | undefined;
-        if (verbStep.name === "method") {
-          verb = verbStep.args[0] ? enumName(file.unwrap(verbStep.args[0])).toUpperCase() : "ANY";
-          if (!/^[A-Z]+$/.test(verb)) {
-            why = `HTTP method not statically resolvable: ${verbStep.args[0]?.text.slice(0, 40)}`;
-            verb = "ANY";
-          }
-        }
+        const verbs = verbStep.name !== "method" ? [{ method: verbStep.name.toUpperCase() }] : verbStep.args[0] ? httpMethods(unit, verbStep.args[0]) : ANY_METHOD;
         let base = inline ? undefined : ex?.base;
         for (const s of steps.slice(0, -2)) {
           if (s.name === "baseUrl" && s.args[0]) base = s.args[0];
@@ -1135,15 +956,14 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
         if (url && isLambda(file.unwrap(url))) {
           const inner = file.nodesOfType(java ? "method_invocation" : "call_expression", file.unwrap(url)).map((x) => stepsOf(file, x).steps).flat().find((s) => s.name === "path" && s.args[0]);
           url = inner?.args[0];
-          why = [why, "URI from uriBuilder lambda (.path)"].filter(Boolean).join("; ");
         }
-        if (url) pushHttp(verb, resolveUrl(base, url), url.text, n, k);
-        else facts.httpCalls.push({ method: verb, path: null, confidence: "dynamic", reason: `URL is not statically resolvable: ${uriStep.node.text.slice(0, 80)}`, loc: file.loc(n), framework: k });
+        for (const m of verbs) if (url) pushHttp(m.method, withMethod(resolveUrl(base, url), m), url.text, n, k);
+        else facts.httpCalls.push({ method: m.method, path: null, confidence: "dynamic", reason: `URL is not statically resolvable: ${uriStep.node.text.slice(0, 80)}`, loc: file.loc(n), framework: k });
       }
     }
 
     // gRPC client calls
-    const g = grpcChain(c.chain.root, path);
+    const g = grpcChain(c.chain.root, path, n);
     if (g && g.rest.length) {
       const last = g.rest[g.rest.length - 1];
       const mid = g.rest.slice(0, -1);
@@ -1159,20 +979,6 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
   });
 
   // ---------------------------------------------------------------- classes: routes, feign, listeners, entities, grpc servers
-  const mappingOf = (a: Ann): { methods: string[]; paths: (SyntaxNode | null)[] } | undefined => {
-    if (!(a.name in MAPPINGS)) return undefined;
-    const pv = a.positional[0] ?? a.named.get("value") ?? a.named.get("path");
-    const paths = pv ? elements(file, pv) : [null];
-    let methods: string[];
-    const fixed = MAPPINGS[a.name];
-    if (fixed) methods = [fixed];
-    else {
-      const mv = a.named.get("method");
-      methods = mv ? elements(file, mv).map((e) => enumName(e).toUpperCase()) : ["ANY"];
-    }
-    return { methods, paths: paths.length ? paths : [null] };
-  };
-
   const listen = (a: Ann, at: SyntaxNode) => {
     const spec = LISTENERS[a.name];
     if (!spec) return;
@@ -1188,21 +994,29 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     for (const e of elements(file, val)) facts.consumers.push(topicFact(file.resolve(e), e.text, spec.system, file.loc(at), fw, spec.last));
   };
 
-  for (const cls of classesOf(file)) {
-    const annNames = new Set(cls.anns.map((a) => a.name));
-    const classMap = cls.anns.find((a) => a.name === "RequestMapping");
-    const prefixes = classMap ? (mappingOf(classMap)?.paths ?? [null]) : [null];
-    const feign = cls.anns.find((a) => a.name === "FeignClient");
-
+  for (const cls of unit.classes()) {
     for (const a of cls.anns) listen(a, a.node);
 
     // JPA entity -> synthetic creation fact (rules/jvm.yaml jpa-entity)
     const ent = cls.anns.find((a) => a.name === "Entity");
     if (ent) {
-      const tbl = cls.anns.find((a) => a.name === "Table");
-      const nameNode = tbl?.named.get("name") ?? ent.named.get("name");
       const module = imports.get("Entity")?.module ?? wildcards.find((w) => /^(?:jakarta|javax)\.persistence$/.test(w)) ?? "jakarta.persistence";
-      facts.creations.push({ module, importedName: "Entity", ctorName: "Entity", args: [nameNode ? file.view(nameNode) : new LiteralView(cls.name)], isNew: false, loc: file.loc(ent.node) });
+      facts.creations.push({ module, importedName: "Entity", ctorName: "Entity", args: [entityTable(unit, cls)!], isNew: false, loc: file.loc(ent.node) });
+    }
+
+    // JPA stored procedures: declared on an entity, or a Spring Data repository method
+    const jpa = /^(?:jakarta|javax)\.persistence$/;
+    for (const a of cls.anns.flatMap((x) => (unit.is(x, "NamedStoredProcedureQueries", jpa) ? nestedAnnotations(file, x) : [x]))) {
+      const proc = a.named.get("procedureName");
+      if (!unit.is(a, "NamedStoredProcedureQuery", jpa) || !proc) continue;
+      facts.creations.push({ module: "jakarta.persistence", importedName: "NamedStoredProcedureQuery", ctorName: "NamedStoredProcedureQuery", args: [file.view(proc)], isNew: false, loc: file.loc(a.node) });
+    }
+    for (const m of cls.methods) {
+      const a = annotationsOf(file, m).find((x) => unit.is(x, "Procedure", /^org\.springframework\.data\.jpa\.repository/));
+      if (!a || a.named.has("name")) continue; // `name` refers to a @NamedStoredProcedureQuery
+      const proc = a.positional[0] ?? a.named.get("procedureName") ?? a.named.get("value");
+      const view = proc ? file.view(proc) : new LiteralView(methodName(file, m), ["procedure name derived from the repository method"]);
+      facts.creations.push({ module: "org.springframework.data.jpa.repository.query", importedName: "Procedure", ctorName: "Procedure", args: [view], isNew: false, loc: file.loc(m) });
     }
 
     // gRPC server implementation
@@ -1220,44 +1034,24 @@ function extractFile(input: LanguageExtractInput): LangFileFacts {
     for (const m of cls.methods) {
       const anns = annotationsOf(file, m);
       for (const a of anns) listen(a, m);
-      for (const a of anns) {
-        const mp = mappingOf(a);
-        if (!mp) continue;
-        for (const pre of prefixes) {
-          for (const p of mp.paths) {
-            for (const verb of mp.methods) {
-              const exprText = [pre?.text, p?.text].filter(Boolean).join(" + ") || '""';
-              if (feign) {
-                const fp = feign.named.get("path");
-                const prefix = joinPaths([fp ?? null, pre, p]);
-                const base = feign.named.get("url");
-                const r = resolveUrl(base, undefined, prefix);
-                pushHttp(verb === "ANY" ? "ANY" : verb, r, exprText, m, "feign");
-              } else {
-                const r = joinPaths([pre, p]);
-                const t = toHttpTarget(r, exprText, true);
-                facts.routes.push({
-                  method: verb,
-                  path: t.path,
-                  confidence: t.confidence,
-                  reason: t.reasons.join("; ") || undefined,
-                  ...(r.evidence && r.evidence.length ? { evidence: [...r.evidence] } : {}),
-                  loc: file.loc(m),
-                  framework: annNames.has("RestController") || annNames.has("Controller") ? framework : "spring-mapping",
-                });
-              }
-            }
-          }
-        }
-      }
     }
   }
 
+  spring(j);
+  routerFunctions(j);
+  storedProcedures(j);
+  jaxRs(j);
+  jaxRsClient(j);
+  httpClients(j);
+  jms(j);
+  reactiveMessaging(j);
+  if (!java) ktor(j);
+  lostDeclarations(j);
   return facts;
 }
 
-const javaExtractor: LanguageFactExtractor = { id: "java", extensions: [".java"], grammar: "java", hooks, extractFile };
-const kotlinExtractor: LanguageFactExtractor = { id: "kotlin", extensions: [".kt", ".kts"], grammar: "kotlin", hooks, extractFile };
+const javaExtractor: LanguageFactExtractor = { id: "java", extensions: [".java"], grammar: "java", hooks: jvmHooks, extractFile };
+const kotlinExtractor: LanguageFactExtractor = { id: "kotlin", extensions: [".kt", ".kts"], grammar: "kotlin", hooks: jvmHooks, extractFile };
 
 registerLanguage(javaExtractor);
 registerLanguage(kotlinExtractor);

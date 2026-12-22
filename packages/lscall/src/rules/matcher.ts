@@ -1,4 +1,4 @@
-import { edgeId } from "../core/canonical.js";
+import { canonicalSqlName, canonicalizeId, edgeId } from "../core/canonical.js";
 import type { CallEdge, CallNode, Confidence, SourceLocation } from "../core/types.js";
 import { CONFIDENCE_RANK } from "../core/types.js";
 import type { ArgView, LangBindingFact, LangCallFact, LangImportFact, MatchFileFacts } from "../extractors/languages/types.js";
@@ -22,6 +22,7 @@ import { parseCaptureExpr, templatePlaceholders, type CaptureExpr, type MatchCon
  *   the table capture goes `<dynamic>`; a wholly dynamic argument never matches).
  * - A capture whose resolved text still contains a `${...}` placeholder *after transforms* is
  *   unresolvable. So `sqlTable` over `SELECT * FROM users WHERE id = ${id}` resolves to `users`.
+ * - An inferred edge whose captures came through a const, env or config value lists those notes as `ambiguityReason`.
  * - `label` placeholders that are absent render the label as the node id.
  * - Node `locations` hold the match location; the service node is created via serviceNode().
  * - Chains (round 4): the calls of one chain are the call facts of a file sharing root and start
@@ -82,10 +83,109 @@ interface MatchSite {
   binding?: LangBindingFact;
 }
 
+/** One SQL name part: quoted, or a bare word that may embed `${...}` placeholders. Lengths are bounded to stay linear on text with unclosed brackets. */
+const SQL_PART = String.raw`(?:\[[^\][]{1,200}\]|"[^"]+"|${"`"}[^${"`"}]+${"`"}|(?:\$\{[^}]{0,1000}\}|(?!\$\{)[\w$#@])+)`;
+const SQL_NAME = String.raw`${SQL_PART}(?:\s*\.\s*(?:\.\s*)?${SQL_PART})*`;
+const SQL_TOKEN_RE = new RegExp(String.raw`${SQL_NAME}|[(),;]`, "g");
+// T-SQL batches start with settings: `SET NOCOUNT ON; DECLARE @r int EXEC p`. Consumed one by one (sticky), so that
+// a batch that calls no procedure is rejected in linear time.
+const SQL_SETTING_RE = /\s*(?:SET\s+(?:NOCOUNT|XACT_ABORT)\s+(?:ON|OFF)\b|(?:SET|DECLARE|USE)\b(?:(?!\bEXEC(?:UTE)?\s)[^;])*(?:;|(?=\bEXEC(?:UTE)?\s))|BEGIN(?:\s+(?:TRY|TRAN(?:SACTION)?)\b|(?=\s+(?:EXEC|EXECUTE|SET|DECLARE)\s))|;)/iy;
+const SQL_PROC_RE = new RegExp(String.raw`\s*(?:\{\s*(?:\?\s*=\s*)?call|call|exec(?:ute)?(?:\s+@\w+\s*=)?)\s+(?!(?:immediate|as|sp_executesql)\b)(${SQL_NAME})`, "iy");
+// Oracle anonymous block `begin pkg.p(?); end;` / `begin ? := pkg.f(?); end;` (the `(` or `;` rules out BEGIN TRANSACTION)
+const ORACLE_BLOCK_RE = new RegExp(String.raw`\s*begin\s+(?:[?:]\w*\s*:=\s*)?(?!(?:tran|transaction|work)\b)(${SQL_NAME})\s*(?:\(|;\s*end\b)`, "iy");
+
+/** SQL without comments and string contents; quoted identifiers and `${...}` are kept. An open string runs to the end. */
+function sqlCode(sql: string): string {
+  return sql.replace(/(?:--|#(?=\s))[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^'\\]|\\[\s\S]?|'')*(?:'|$)|"[^"]*"|`[^`]*`|\[[^\][]{0,200}\]|\$\{[^}]{0,1000}\}/g, (t) =>
+    t[0] === "'" ? "''" : t[0] === "-" || t[0] === "/" || t[0] === "#" ? " " : t,
+  );
+}
+
+/** Functions whose argument syntax contains FROM: `extract(year FROM x)`. */
+const FROM_FUNCTIONS = new Set(["extract", "trim", "substring", "overlay"]);
+/** Words after FROM / JOIN / UPDATE / INTO that are syntax, not a table. */
+const NOT_A_TABLE = new Set(["select", "lateral", "unnest", "dual", "stdin", "stdout", "values", "table", "set", "where", "on"]);
+/** `FROM t (NOLOCK)`: the only parenthesis after FROM that does not make the name a function. */
+const TABLE_HINTS = new Set(["nolock", "readpast", "updlock", "rowlock", "holdlock", "index"]);
+
+/**
+ * First table of a SQL string, canonical (see canonicalSqlName). A `${...}` table stays a placeholder => unresolvable.
+ * One pass over the tokens. Not tables: CTEs (inside its own body a CTE's name still means the real table), table
+ * functions, T-SQL `#temp` tables and `@table` variables, and the target of `SELECT ... INTO`.
+ */
 export function sqlTable(sql: string): string | undefined {
-  const m = /\b(?:FROM|INTO|UPDATE|JOIN|TABLE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+|ONLY\s+)?(\$\{[^}]*\}|[`"[]?[\w$.]+[`"\]]?)/i.exec(sql);
-  // a `${...}` table stays a placeholder, so the capture is reported as unresolvable
-  return m ? (m[1].startsWith("${") ? m[1] : m[1].replace(/[`"[\]]/g, "")) : undefined;
+  const toks = [...sqlCode(sql).matchAll(SQL_TOKEN_RE)].map((m) => m[0]);
+  const word = (i: number) => toks[i]?.toLowerCase() ?? "";
+  const ctes = new Set<string>();
+  let withClause = false;
+  let recursive = false;
+  /** Per open parenthesis: the word before it, the last statement verb inside, and the CTE it is the body of. */
+  const open: { before: string; at: number; verb: string; cte?: string }[] = [{ before: "", at: -1, verb: "" }];
+  /** Index of the `(` matching the last `)`. */
+  let lastOpen = -1;
+
+  /** The table named at token `i`, after optional modifiers. */
+  const target = (i: number, reads: boolean): string | undefined => {
+    if (word(i) === "if") while (/^(?:if|not|exists)$/.test(word(i))) i++;
+    if (word(i) === "table" && toks[i + 1] !== "(") i++;
+    if (word(i) === "top" && (toks[i + 1] === "(" || /^\d+$/.test(word(i + 1)))) i += toks[i + 1] === "(" ? 4 : 2;
+    if (word(i) === "only" && i + 1 < toks.length && !/^[),;]$/.test(toks[i + 1])) i += toks[i + 1] === "(" ? 2 : 1;
+    const t = toks[i];
+    if (!t || /^[(),;#@]/.test(t) || NOT_A_TABLE.has(word(i)) || ctes.has(word(i))) return undefined;
+    if (/^(?:final|new|old)$/.test(word(i)) && word(i + 1) === "table") return undefined; // DB2 FINAL TABLE (INSERT INTO t ..)
+    if (reads && toks[i + 1] === "(" && !TABLE_HINTS.has(word(i + 2))) return undefined;
+    return t;
+  };
+
+  for (let i = 0; i < toks.length; i++) {
+    const w = word(i);
+    const prev = word(i - 1);
+    const scope = open[open.length - 1];
+    let found: string | undefined;
+    if (w === "(") {
+      const level = { before: prev, at: i, verb: "", cte: undefined as string | undefined };
+      if (withClause) {
+        // `name [(columns)] AS [[NOT] MATERIALIZED] (`
+        let k = i - 1;
+        if (word(k) === "materialized") k -= word(k - 1) === "not" ? 2 : 1;
+        if (word(k) === "as") {
+          k = toks[k - 1] === ")" ? lastOpen - 1 : k - 1;
+          if (/^(?:with|recursive|,)$/.test(word(k - 1))) level.cte = word(k);
+        }
+      }
+      if (level.cte && recursive) ctes.add(level.cte);
+      open.push(level);
+    } else if (w === ")") {
+      if (open.length > 1) open.pop();
+      if (scope.cte) ctes.add(scope.cte);
+      lastOpen = scope.at;
+    } else if (w === ";") scope.verb = "";
+    else if (w === "with" && (i === 0 || /^[(;]$/.test(prev))) {
+      withClause = true;
+      recursive = word(i + 1) === "recursive";
+    } else if (/^(?:select|insert|merge|replace|load)$/.test(w)) scope.verb = w;
+    else if (w === "copy" && !scope.verb && word(i + 1) !== "into") found = target(i + 1, false);
+    else if (w === "from") found = prev === "distinct" || FROM_FUNCTIONS.has(scope.before) ? undefined : target(i + 1, true);
+    else if (w === "join") found = target(i + 1, true);
+    else if (w === "into") found = scope.verb === "select" ? undefined : target(i + 1, false);
+    else if (w === "update") found = /^(?:for|on|do|key|then)$/.test(prev) ? undefined : target(i + 1, false);
+    else if (w === "table" && toks[i + 1] !== "(") found = target(i + 1, false);
+    if (found) return canonicalSqlName(found);
+  }
+  return undefined;
+}
+
+/** Procedure called by `{call p(?)}` / `{? = call p}` / `CALL p(...)` / `EXEC [@r =] p` / Oracle `begin p(?); end;`, canonical. */
+export function sqlProc(sql: string): string | undefined {
+  const code = sqlCode(sql);
+  let at = 0;
+  const next = (re: RegExp) => {
+    re.lastIndex = at;
+    return re.exec(code);
+  };
+  for (let m = next(SQL_SETTING_RE); m; m = next(SQL_SETTING_RE)) at += m[0].length;
+  const m = next(SQL_PROC_RE) ?? next(ORACLE_BLOCK_RE);
+  return m ? canonicalSqlName(m[1]) : undefined;
 }
 
 /** `OrderItem` / `orderItem` / `HTTPServer2` -> `order_item` / `order_item` / `http_server2` (no pluralisation). */
@@ -120,6 +220,7 @@ function applyTransforms(text: string, ex: CaptureExpr): string | undefined {
     else if (t === "upper") v = v.toUpperCase();
     else if (t === "lastSegment") v = v.slice(Math.max(v.lastIndexOf("/"), v.lastIndexOf(":")) + 1);
     else if (t === "sqlTable") v = sqlTable(v);
+    else if (t === "sqlProc") v = sqlProc(v);
     else if (t === "snake") v = snakeCase(v);
     else if (t === "firstWord") v = v.trim().split(/\s+/)[0];
   }
@@ -300,6 +401,7 @@ export function matchRules(ctx: ExtractContext, facts: { files: MatchFileFacts[]
     const rule = cr.rule;
     const values = new Map<string, string>();
     const reasons: string[] = [];
+    const notes: string[] = [];
     let conf: Confidence = rule.confidence;
     const evidence = new Set<string>();
     for (const [name, ex] of cr.captures) {
@@ -312,12 +414,14 @@ export function matchRules(ctx: ExtractContext, facts: { files: MatchFileFacts[]
       } else {
         values.set(name, v.text);
         if (v.notes.length) conf = minConf(conf, "inferred");
+        notes.push(...v.notes);
         v.evidence.forEach((e) => evidence.add(e));
       }
     }
     let id = render(rule.target.idTemplate, values);
     if (id === undefined && rule.target.fallbackIdTemplate !== undefined) id = render(rule.target.fallbackIdTemplate, values);
     if (id === undefined) return; // required capture absent and no usable fallback
+    id = canonicalizeId(id);
     seen.add(dedupe);
     const label = (rule.target.label !== undefined ? render(rule.target.label, values) : undefined) ?? id;
     const service = (rule.target.service !== undefined ? render(rule.target.service, values) : undefined) ?? id.split(":")[1] ?? id;
@@ -329,7 +433,9 @@ export function matchRules(ctx: ExtractContext, facts: { files: MatchFileFacts[]
     const svc = `service:${ff.service}`;
     const [source, target] = rule.direction === "incoming" ? [id, svc] : [svc, id];
     const edge: CallEdge = { id: edgeId(source, rule.edgeKind, target), source, target, kind: rule.edgeKind, confidence: conf, locations: [loc], layer: rule.layer, rule: cr.key };
+    // inferred through a const / env / config value: say which, like the framework extractors do
     if (reason) edge.ambiguityReason = reason;
+    else if (conf === "inferred" && notes.length) edge.ambiguityReason = [...new Set(notes)].join("; ");
     if (evidence.size) edge.resolvedFrom = [...evidence].sort();
     edges.push(edge);
   };

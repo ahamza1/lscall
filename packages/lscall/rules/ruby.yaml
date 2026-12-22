@@ -11,7 +11,12 @@
 #   db:sql:<table>                 layer data       ActiveRecord models / queries, schema.rb + migrations
 #   db:redis                       layer data       redis-rb commands
 #   queue:redis:<channel|stream>   layer messaging  redis-rb publish/subscribe/xadd/xread(group)
-#   saas:stripe, saas:openai, saas:anthropic, saas:twilio
+#   db:sql:proc:<procedure>        layer data       CALL / EXEC text, activerecord-sqlserver execute_procedure
+#   db:elastic:<name>   layer data
+#   db:mongo:<collection>          layer data       mongo
+#   queue:pubsub:<name>            layer messaging  google-cloud-pubsub (topic or subscription, last segment)
+#   saas:stripe|openai|anthropic|twilio|bedrock|sendgrid|slack|github
+# stomp (queue:jms), EventBridge, Kafka and RabbitMQ come from the extractor.
 #
 # Ruby specifics (see ruby.ts):
 # - A constant path is the "import": `Aws::S3::Client.new` -> module "Aws::S3::Client", so packages are
@@ -23,14 +28,22 @@
 #   convention snake_case plural, which makes the edge `inferred`); `u = User.find(...)` etc. give a
 #   ctorName "Record" binding for instance writes (`u.save`, `u.update`, `u.destroy`).
 #
+# - `ActiveRecord::Connection`, `PG::Statement`, `Mysql2::Statement`, `Sequel::Statement` are synthetic creations of src/extractors/languages/ruby-sdk.ts.
+# - `Mongo::Collection`, `Sequel::Dataset`, `Google::Cloud::PubSub::Topic|Subscription` are bindings for one named resource
+#   (`client[:users]`, `DB[:orders]`, `pubsub.topic("t")`), made by src/extractors/languages/ruby-handles.ts.
+# - In argLiteral patterns \u0000 stands for an unresolved part, so `^\s*\u0000` is SQL that is not known.
+# - Gem names in importPrefix (`octokit`, `slack-ruby-client`) match the `require`, not the constant.
+#
 # Known gaps:
 # - aws-sdk resource API (`Aws::S3::Resource.new.bucket("b").object("k").put`): name on an intermediate call.
-# - EventBridge put_events(entries: [{ event_bus_name: }]): captures cannot index arrays -> not modelled.
-# - Mongo (`client[:users].find`) uses element references, not calls -> not modelled.
+# - `execute` in a migration is only read when its SQL is literal.
+# - pg `exec_prepared` names a statement, the SQL is taken from `prepare`; `PG::Connection#copy_data` is not modelled.
+# - Mongoid documents, Sequel::Model classes, `DB.select(..).from(:t)`, `Dataset#with_sql` are not modelled.
+# - `q = Order.where(..); q.from("t")` reports both tables.
 # - ruby-openai Azure mode (`OpenAI::Client.new(api_type: :azure)`) is reported as saas:openai.
 pack: ruby
 version: "1.0.0"
-description: aws-sdk (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager), ActiveRecord, redis-rb, Stripe, OpenAI, Anthropic, Twilio for Ruby.
+description: aws-sdk (S3, SQS, SNS, DynamoDB, Lambda, Kinesis, Firehose, Secrets Manager), ActiveRecord, redis-rb, Stripe, OpenAI, Anthropic, Twilio, pg, mysql2, tiny_tds, ibm_db, Elasticsearch, Mongo, Sequel, Pub/Sub, Bedrock, SendGrid, Slack, Octokit for Ruby.
 languages: [rb]
 rules:
   # ================================================================== aws-sdk S3
@@ -229,7 +242,7 @@ rules:
     match:
       importPrefix: ActiveRecord
       constructor: Model
-      callPattern: "where|find|find_by|find_each|find_in_batches|in_batches|all|first|last|take|sole|find_sole_by|pluck|pick|ids|count|exists|order|limit|offset|joins|left_joins|includes|eager_load|preload|select|sum|average|minimum|maximum|group|distinct|find_by_sql|none|unscoped.**"
+      callPattern: "where|find|find_by|find_each|find_in_batches|in_batches|all|first|last|take|sole|find_sole_by|pluck|pick|ids|count|exists|order|limit|offset|joins|left_joins|includes|eager_load|preload|select|sum|average|minimum|maximum|group|distinct|none|unscoped.**"
     capture:
       table: "ctorArg0|lower"
     target:
@@ -421,3 +434,426 @@ rules:
     target:
       idTemplate: "saas:twilio"
       label: "Twilio API"
+
+  # ================================================================== raw SQL: ActiveRecord connections (found by ruby-sdk.ts), tiny_tds, ibm_db
+
+  - id: rb-ar-sql-read
+    description: "ActiveRecord connection.execute|exec_query|select_all(sql), pg exec|prepare, mysql2 query|prepare -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["ActiveRecord::Connection", "PG::Statement", "Mysql2::Statement", "Sequel::Statement"]
+      constructor: execute
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-ar-sql-write
+    description: "ActiveRecord connection.execute|exec_query|select_all(sql), pg exec|prepare, mysql2 query|prepare -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["ActiveRecord::Connection", "PG::Statement", "Mysql2::Statement", "Sequel::Statement"]
+      constructor: execute
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-ar-sql-proc
+    description: "ActiveRecord connection.execute|exec_query|select_all(sql), pg exec|prepare, mysql2 query|prepare with CALL p(..) / EXEC p / {call p(..)} -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["ActiveRecord::Connection", "PG::Statement", "Mysql2::Statement", "Sequel::Statement"]
+      constructor: execute
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: rb-ar-sql-unknown
+    description: "ActiveRecord connection.execute|exec_query|select_all(sql), pg exec|prepare, mysql2 query|prepare with SQL that is not known statically"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: ["ActiveRecord::Connection", "PG::Statement", "Mysql2::Statement", "Sequel::Statement"]
+      constructor: execute
+      argLiteral: { index: 0, pattern: "^\\s*\\u0000" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-ar-procedure
+    description: "activerecord-sqlserver-adapter execute_procedure(:p, ..) -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      on: new
+      importPrefix: "ActiveRecord::Connection"
+      constructor: Procedure
+    capture:
+      proc: "arg0|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: rb-tiny-tds-read
+    description: "TinyTds::Client#execute(sql) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "TinyTds::Client"
+      constructor: Client
+      callPattern: "execute"
+      argLiteral: { index: 0, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-tiny-tds-write
+    description: "TinyTds::Client#execute(sql) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "TinyTds::Client"
+      constructor: Client
+      callPattern: "execute"
+      argLiteral: { index: 0, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-tiny-tds-proc
+    description: "TinyTds::Client#execute(sql) with CALL p(..) / EXEC p / {call p(..)} -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "TinyTds::Client"
+      constructor: Client
+      callPattern: "execute"
+      argLiteral: { index: 0, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg0|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: rb-tiny-tds-unknown
+    description: "TinyTds::Client#execute(sql) with SQL that is not known statically"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: "TinyTds::Client"
+      constructor: Client
+      callPattern: "execute"
+      argLiteral: { index: 0, pattern: "^\\s*\\u0000" }
+    capture:
+      table: "arg0|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-ibm-db-read
+    description: "IBM_DB.exec|prepare(conn, sql) -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: IBM_DB
+      callPattern: "exec|prepare"
+      argLiteral: { index: 1, pattern: "^\\s*(?:SELECT|select|Select|WITH|with)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-ibm-db-write
+    description: "IBM_DB.exec|prepare(conn, sql) -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: IBM_DB
+      callPattern: "exec|prepare"
+      argLiteral: { index: 1, pattern: "^\\s*(?:INSERT|insert|Insert|UPDATE|update|Update|DELETE|delete|Delete|REPLACE|replace|MERGE|merge|UPSERT|upsert)\\b" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+  - id: rb-ibm-db-proc
+    description: "IBM_DB.exec|prepare(conn, sql) with CALL p(..) / EXEC p / {call p(..)} -> db:sql:proc:<p>"
+    layer: data
+    nodeKind: datastore
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: IBM_DB
+      callPattern: "exec|prepare"
+      argLiteral: { index: 1, pattern: "^\\s*(?:(?:SET|set|DECLARE|declare|USE|use)\\s[^\\u0000]*?[\\s;])?(?:\\{|(?:[Cc][Aa][Ll][Ll]|[Ee][Xx][Ee][Cc](?:[Uu][Tt][Ee])?)\\s)" }
+    capture:
+      proc: "arg1|sqlProc|lower"
+    target:
+      idTemplate: "db:sql:proc:{proc}"
+      label: "SQL procedure {proc}"
+
+  - id: rb-ibm-db-unknown
+    description: "IBM_DB.exec|prepare(conn, sql) with SQL that is not known statically"
+    layer: data
+    nodeKind: table
+    edgeKind: queries
+    confidence: exact
+    match:
+      importPrefix: IBM_DB
+      callPattern: "exec|prepare"
+      argLiteral: { index: 1, pattern: "^\\s*\\u0000" }
+    capture:
+      table: "arg1|sqlTable|lower"
+    target:
+      idTemplate: "db:sql:{table}"
+      label: "SQL {table}"
+
+
+  - id: rb-elasticsearch-read
+    description: "Elasticsearch::Client#search|index|..(index:) -> reads_from db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: ["Elasticsearch", "Elasticsearch::*", "elasticsearch"]
+      constructor: Client
+      callPattern: "search|get|get_source|count|msearch|mget|exists|explain|field_caps"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  - id: rb-elasticsearch-write
+    description: "Elasticsearch::Client#search|index|..(index:) -> writes_to db:elastic:<index>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: ["Elasticsearch", "Elasticsearch::*", "elasticsearch"]
+      constructor: Client
+      callPattern: "index|create|update|delete|bulk|update_by_query|delete_by_query"
+    capture:
+      index: "kwarg:index|lower"
+    target:
+      idTemplate: "db:elastic:{index}"
+      fallbackIdTemplate: "db:elastic"
+      label: "Elastic {index}"
+
+  # ================================================================== Mongo, Sequel, Pub/Sub (bindings of ruby-handles.ts)
+  - id: rb-mongo-read
+    description: "client[:users].find|aggregate|count_documents|distinct|watch -> reads db:mongo:<collection>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "Mongo::Collection"
+      constructor: Collection
+      callPattern: "find|aggregate|count|count_documents|estimated_document_count|distinct|watch"
+    capture:
+      name: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{name}"
+      label: "Mongo {name}"
+
+  - id: rb-mongo-write
+    description: "client[:users].insert_one|update_many|bulk_write|.., also on a find view -> writes db:mongo:<collection>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "Mongo::Collection"
+      constructor: Collection
+      callPattern: "**.insert_one|insert_many|update_one|update_many|replace_one|delete_one|delete_many|bulk_write|find_one_and_update|find_one_and_replace|find_one_and_delete"
+    capture:
+      name: "ctorArg0|lower"
+    target:
+      idTemplate: "db:mongo:{name}"
+      label: "Mongo {name}"
+
+  - id: rb-sequel-read
+    description: "DB[:orders].where|all|first|.. -> reads db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: reads_from
+    confidence: exact
+    match:
+      importPrefix: "Sequel::Dataset"
+      constructor: Dataset
+      callPattern: "where|filter|exclude|order|limit|select|join|left_join|group|distinct|reverse|with|all|as_hash|avg|count|each|empty|first|get|last|map|max|min|paged_each|select_hash|select_hash_groups|select_map|select_order_map|select_set|single_record|single_value|sum|to_hash|to_hash_groups"
+    capture:
+      name: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{name}"
+      label: "SQL {name}"
+
+  - id: rb-sequel-write
+    description: "DB[:orders].insert|update|delete|.. at the end of a query chain -> writes db:sql:<table>"
+    layer: data
+    nodeKind: table
+    edgeKind: writes_to
+    confidence: exact
+    match:
+      importPrefix: "Sequel::Dataset"
+      constructor: Dataset
+      callPattern: "**.insert|import|multi_insert|merge|update|delete|truncate"
+    capture:
+      name: "ctorArg0|lower"
+    target:
+      idTemplate: "db:sql:{name}"
+      label: "SQL {name}"
+
+  - id: rb-pubsub-publish
+    description: "pubsub.topic(t).publish|publish_async (v2), pubsub.publisher(t).publish (v3) -> queue:pubsub:<t>"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: publishes
+    confidence: exact
+    match:
+      importPrefix: "Google::Cloud::PubSub::Topic"
+      constructor: Topic
+      callPattern: "publish|publish_async"
+    capture:
+      name: "ctorArg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{name}"
+      label: "Pub/Sub {name}"
+
+  - id: rb-pubsub-subscribe
+    description: "pubsub.subscription(s) (v2) / subscriber(s) (v3) .listen|pull|wait_for_messages -> queue:pubsub:<s> consumed by this service"
+    layer: messaging
+    nodeKind: queue
+    edgeKind: consumes
+    confidence: exact
+    direction: incoming
+    match:
+      importPrefix: "Google::Cloud::PubSub::Subscription"
+      constructor: Subscription
+      callPattern: "listen|pull|wait_for_messages"
+    capture:
+      name: "ctorArg0|lastSegment"
+    target:
+      idTemplate: "queue:pubsub:{name}"
+      label: "Pub/Sub subscription {name}"
+
+  - id: rb-aws-bedrock
+    description: "Aws::BedrockRuntime::Client#converse|invoke_model -> saas:bedrock"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["Aws::BedrockRuntime", "Aws::BedrockRuntime::*"]
+      constructor: Client
+      callPattern: "invoke_model|invoke_model_with_response_stream|converse|converse_stream|apply_guardrail"
+    target:
+      idTemplate: "saas:bedrock"
+      label: "Amazon Bedrock"
+
+  - id: rb-sendgrid
+    description: "SendGrid::API client.mail._('send').post -> saas:sendgrid"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["SendGrid", "SendGrid::*", "sendgrid-ruby"]
+      constructor: API
+      callPattern: "client.**.get|post|put|patch|delete"
+    target:
+      idTemplate: "saas:sendgrid"
+      label: "SendGrid Mail"
+
+  - id: rb-slack-web
+    description: "slack-ruby-client Slack::Web::Client#chat_postMessage -> saas:slack"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["Slack::Web", "Slack::Web::*", "slack-ruby-client"]
+      constructor: Client
+      callPattern: "*"
+      notCallPattern: "logger|token|config|endpoint|user_agent|proxy|timeout|open_timeout|adapter|ca_path|ca_file|default_page_size|conversations_id_page_size|users_id_page_size|default_max_retries|reset"
+    target:
+      idTemplate: "saas:slack"
+      label: "Slack API"
+
+  - id: rb-slack-notifier
+    description: "slack-notifier Slack::Notifier#ping|post -> saas:slack"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["Slack::Notifier"]
+      constructor: Notifier
+      callPattern: "ping|post"
+    target:
+      idTemplate: "saas:slack"
+      label: "Slack API"
+
+  - id: rb-octokit
+    description: "Octokit::Client#create_issue, #repo, .. -> saas:github"
+    layer: saas
+    nodeKind: external_api
+    edgeKind: http_call
+    confidence: exact
+    match:
+      importPrefix: ["Octokit::Client", "Octokit::EnterpriseAdminClient", "Octokit::ManageGHESClient", "octokit"]
+      constructor: [Client, EnterpriseAdminClient, ManageGHESClient]
+      callPattern: "*"
+      notCallPattern: "auto_paginate|per_page|last_response|access_token|bearer_token|login|api_endpoint|web_endpoint|configure|reset|middleware|connection_options|user_agent|user_authenticated|token_authenticated|basic_authenticated|application_authenticated|agent|inspect|options|reset_agent|netrc|keys|same_options|as_app|client_without_redirects"
+    target:
+      idTemplate: "saas:github"
+      label: "GitHub API"

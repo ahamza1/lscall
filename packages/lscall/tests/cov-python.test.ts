@@ -129,12 +129,12 @@ describe("python coverage: AWS", () => {
       ),
     );
     expect(out(g)).toEqual([
-      "publishes queue:eventbridge:default",
+      "publishes queue:eventbridge:bus",
       "publishes queue:firehose:logs-to-s3",
       "publishes queue:kinesis:clicks",
       "publishes queue:kinesis:views",
     ]);
-    expect(edge(g, "queue:eventbridge:default").confidence).toBe("inferred");
+    expect(edge(g, "queue:eventbridge:bus").confidence).toBe("exact");
   });
 });
 
